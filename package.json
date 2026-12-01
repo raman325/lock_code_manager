@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@antithesishq/bombadil": "0.8.0",
-    "@babel/core": "^7.29.13",
+    "@babel/core": "^7.29.16",
     "@babel/preset-env": "^7.29.14",
     "@rollup/plugin-babel": "^7.2.0",
     "@rollup/plugin-json": "^6.1.0",
