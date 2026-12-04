@@ -1,8 +1,8 @@
 import {
     Connection,
     HassConfig,
-    HassEntities,
-    HassEntity,
+    HassEntityState,
+    HassEntityStates,
     MessageBase
 } from 'home-assistant-js-websocket';
 
@@ -29,7 +29,7 @@ export interface HomeAssistant {
     config: HassConfig;
     connection: Connection;
     resources: object;
-    states: HassEntities;
+    states: HassEntityStates;
     // Home Assistant's own signature, which carries more than the void this
     // used to claim: a service declaring a response hands it back here, and
     // `generate_pin` is one.
@@ -45,7 +45,11 @@ export interface HomeAssistant {
     callWS<T>(msg: MessageBase): Promise<T>; // eslint-disable-line typescript-sort-keys/interface -- Methods grouped logically, not alphabetically
     // Translates an attribute's value the way the rest of the UI shows it;
     // optional because a test's mock hass may not provide it.
-    formatEntityAttributeValue?(stateObj: HassEntity, attribute: string, value?: unknown): string; // eslint-disable-line typescript-sort-keys/interface -- Methods grouped logically, not alphabetically
+    formatEntityAttributeValue?(
+        stateObj: HassEntityState,
+        attribute: string,
+        value?: unknown
+    ): string; // eslint-disable-line typescript-sort-keys/interface -- Methods grouped logically, not alphabetically
 }
 
 export interface LovelaceBaseViewConfig {
