@@ -160,7 +160,7 @@ from .model.queries import (
 )
 from .model.slot_assignment import CONF_SLOT_ASSIGNMENT
 from .model.user_migration import migrate_to_users
-from .providers import BaseLock
+from .providers import BaseLock, async_load_providers
 from .websocket import async_setup as async_websocket_setup
 
 _LOGGER = logging.getLogger(__name__)
@@ -609,6 +609,7 @@ async def async_setup(hass: HomeAssistant, config: Config) -> bool:
     hass.data.setdefault(DATA, LockCodeManagerData(resources=False))
     hass.data[DATA]["instance_id"] = await instance_id.async_get(hass)
     await async_setup_core(hass)
+    await async_load_providers(hass)
     # Expose strategy javascript
     await hass.http.async_register_static_paths(
         [

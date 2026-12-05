@@ -217,7 +217,8 @@ async def test_a_provider_whose_plain_read_is_a_cache_is_read_by_hard_refresh(
 def test_only_zwave_js_reads_by_hard_refresh() -> None:
     """Hard refresh renames codes on Schlage and Akuvox, and drops virtual writes."""
     assert ZWaveJSLock.fresh_read_is_hard_refresh
-    for cls in providers.INTEGRATIONS_CLASS_MAP.values():
+    for domain in providers.PROVIDER_MODULES:
+        cls = providers.load_provider_class(domain)
         if cls is not ZWaveJSLock:
             assert not cls.fresh_read_is_hard_refresh, cls
 
