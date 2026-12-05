@@ -1,8 +1,14 @@
 """Tests for centralized provider class resolution."""
 
+import subprocess
+import sys
+from unittest.mock import patch
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -16,17 +22,19 @@ from custom_components.lock_code_manager.ha.locks import async_create_lock_insta
 from custom_components.lock_code_manager.providers import (
     CONFIG_FLOW_PLATFORMS,
     INTEGRATIONS_CLASS_MAP,
+    PROVIDER_MODULES,
+    BaseLock,
     Zigbee2MQTTLock,
-    ZWaveJSLock,
     ZWaveJSUILock,
+    async_load_providers,
     resolve_provider_class,
 )
+from custom_components.lock_code_manager.providers.zwave_js import ZWaveJSLock
 from custom_components.lock_code_manager.providers.zwave_js_ui import (
     parse_zwave_js_ui_identifier,
 )
 
 from ..common import async_discover_unclaimed_mqtt_lock
-from ..conftest import TEST_DOMAIN
 
 
 def test_single_provider_platform_ignores_device():
@@ -183,13 +191,58 @@ async def test_mqtt_dispatch_skips_malformed_identifier(hass: HomeAssistant) -> 
 
 
 def test_config_flow_platforms():
-    """CONFIG_FLOW_PLATFORMS covers every shipped map key plus mqtt exactly once."""
-    # The harness injects a mock provider into the map at runtime, while
-    # CONFIG_FLOW_PLATFORMS is a tuple built from it at import. Only the
-    # shipped platforms have to be selectable.
-    assert set(INTEGRATIONS_CLASS_MAP) - {TEST_DOMAIN} <= set(CONFIG_FLOW_PLATFORMS)
-    assert "mqtt" in CONFIG_FLOW_PLATFORMS
+    """CONFIG_FLOW_PLATFORMS is every shipped provider domain plus mqtt, once each."""
+    assert set(CONFIG_FLOW_PLATFORMS) == {*PROVIDER_MODULES, "mqtt"}
     assert len(CONFIG_FLOW_PLATFORMS) == len(set(CONFIG_FLOW_PLATFORMS))
+
+
+@pytest.mark.parametrize("domain", sorted(PROVIDER_MODULES))
+def test_resolve_imports_provider_on_demand(domain: str):
+    """Every shipped provider resolves, importing its module the first time."""
+    with patch.dict(INTEGRATIONS_CLASS_MAP, clear=True):
+        lock_cls = resolve_provider_class(domain, None)
+        assert lock_cls is not None
+        assert issubclass(lock_cls, BaseLock)
+        assert lock_cls.__name__ == PROVIDER_MODULES[domain][1]
+        assert {domain: lock_cls} == INTEGRATIONS_CLASS_MAP
+
+
+def test_import_does_not_import_providers():
+    """Importing the integration imports no integration-specific provider."""
+    # A fresh interpreter, because this one already imported every provider.
+    heavy = [
+        "custom_components.lock_code_manager.providers.matter",
+        "custom_components.lock_code_manager.providers.zha",
+        "custom_components.lock_code_manager.providers.zwave_js",
+        "homeassistant.components.matter",
+        "homeassistant.components.zha",
+        "chip.clusters",
+    ]
+    code = (
+        "import sys\n"
+        "import custom_components.lock_code_manager\n"
+        f"loaded = [m for m in {heavy!r} if m in sys.modules]\n"
+        "assert not loaded, loaded\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+async def test_async_load_providers(hass: HomeAssistant):
+    """Providers of integrations in use load at setup, the rest when they load."""
+    MockConfigEntry(domain="zha").add_to_hass(hass)
+    MockConfigEntry(domain="matter", disabled_by=ConfigEntryDisabler.USER).add_to_hass(
+        hass
+    )
+    hass.config.components.add("schlage")
+
+    with patch.dict(INTEGRATIONS_CLASS_MAP, clear=True):
+        await async_load_providers(hass)
+        assert set(INTEGRATIONS_CLASS_MAP) == {"schlage", "zha"}
+
+        hass.bus.async_fire(EVENT_COMPONENT_LOADED, {"component": "zwave_js"})
+        hass.bus.async_fire(EVENT_COMPONENT_LOADED, {"component": "light"})
+        await hass.async_block_till_done()
+        assert set(INTEGRATIONS_CLASS_MAP) == {"schlage", "zha", "zwave_js"}
 
 
 async def test_factory_rejects_unclaimed_mqtt_lock(
