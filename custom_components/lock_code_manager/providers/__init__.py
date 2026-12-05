@@ -52,6 +52,8 @@ def load_provider_class(domain: str) -> type[BaseLock] | None:
     module_name, class_name = target
     module = importlib.import_module(f"{__name__}.{module_name}")
     lock_cls = getattr(module, class_name)
+    if not (isinstance(lock_cls, type) and issubclass(lock_cls, BaseLock)):
+        raise TypeError(f"{module.__name__}.{class_name} is not a BaseLock")
     INTEGRATIONS_CLASS_MAP[domain] = lock_cls
     return lock_cls
 
@@ -72,22 +74,12 @@ async def async_load_providers(hass: HomeAssistant) -> None:
     """
     Import the providers of the integrations in use, off the event loop.
 
-    In use means loaded, or holding an enabled config entry. A provider whose
-    integration loads later is imported when it loads. Any other provider (a
-    lock left behind by a disabled integration) is imported when
-    ``resolve_provider_class`` first needs it.
+    In use means loaded, or holding a config entry (a disabled entry included:
+    its locks can still be configured, and resolving them must not import in
+    the event loop). A provider whose integration loads later is imported when
+    it loads. Any other provider is imported when ``resolve_provider_class``
+    first needs it.
     """
-    await _async_load_provider_classes(
-        hass,
-        [
-            domain
-            for domain in PROVIDER_MODULES
-            if domain in hass.config.components
-            or hass.config_entries.async_entries(
-                domain, include_ignore=False, include_disabled=False
-            )
-        ],
-    )
 
     @callback
     def _needs_provider(event_data: EventComponentLoaded) -> bool:
@@ -97,8 +89,19 @@ async def async_load_providers(hass: HomeAssistant) -> None:
     async def _component_loaded(event: Event[EventComponentLoaded]) -> None:
         await _async_load_provider_classes(hass, [event.data[ATTR_COMPONENT]])
 
+    # Listen first: an integration that loads during the import below is
+    # caught here. A provider imported twice over is skipped the second time.
     hass.bus.async_listen(
         EVENT_COMPONENT_LOADED, _component_loaded, event_filter=_needs_provider
+    )
+    await _async_load_provider_classes(
+        hass,
+        [
+            domain
+            for domain in PROVIDER_MODULES
+            if domain in hass.config.components
+            or hass.config_entries.async_entries(domain, include_ignore=False)
+        ],
     )
 
 

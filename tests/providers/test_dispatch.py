@@ -27,6 +27,7 @@ from custom_components.lock_code_manager.providers import (
     Zigbee2MQTTLock,
     ZWaveJSUILock,
     async_load_providers,
+    load_provider_class,
     resolve_provider_class,
 )
 from custom_components.lock_code_manager.providers.zwave_js import ZWaveJSLock
@@ -228,7 +229,11 @@ def test_import_does_not_import_providers():
 
 
 async def test_async_load_providers(hass: HomeAssistant):
-    """Providers of integrations in use load at setup, the rest when they load."""
+    """Providers of integrations in use load at setup, the rest when they load.
+
+    A disabled entry counts as in use: its locks still resolve, and must not
+    import in the event loop.
+    """
     MockConfigEntry(domain="zha").add_to_hass(hass)
     MockConfigEntry(domain="matter", disabled_by=ConfigEntryDisabler.USER).add_to_hass(
         hass
@@ -237,12 +242,12 @@ async def test_async_load_providers(hass: HomeAssistant):
 
     with patch.dict(INTEGRATIONS_CLASS_MAP, clear=True):
         await async_load_providers(hass)
-        assert set(INTEGRATIONS_CLASS_MAP) == {"schlage", "zha"}
+        assert set(INTEGRATIONS_CLASS_MAP) == {"matter", "schlage", "zha"}
 
         hass.bus.async_fire(EVENT_COMPONENT_LOADED, {"component": "zwave_js"})
         hass.bus.async_fire(EVENT_COMPONENT_LOADED, {"component": "light"})
         await hass.async_block_till_done()
-        assert set(INTEGRATIONS_CLASS_MAP) == {"schlage", "zha", "zwave_js"}
+        assert set(INTEGRATIONS_CLASS_MAP) == {"matter", "schlage", "zha", "zwave_js"}
 
 
 async def test_factory_rejects_unclaimed_mqtt_lock(
@@ -277,3 +282,14 @@ async def test_allocation_skips_unclaimed_mqtt_lock(
         )
 
     assert raised.value.managed is False
+
+
+def test_load_provider_class_rejects_non_provider():
+    """A PROVIDER_MODULES entry that names no BaseLock fails loudly."""
+    with (
+        patch.dict(PROVIDER_MODULES, {"broken": ("const", "LOGGER")}),
+        patch.dict(INTEGRATIONS_CLASS_MAP, clear=True),
+        pytest.raises(TypeError, match="is not a BaseLock"),
+    ):
+        load_provider_class("broken")
+    assert "broken" not in INTEGRATIONS_CLASS_MAP
