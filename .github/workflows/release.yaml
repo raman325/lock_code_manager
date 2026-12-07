@@ -7,6 +7,11 @@ on:
   release:
     types: [published]
 
+# Uploads the release asset, so it needs write access to contents. Declared
+# explicitly because the repository's default token permission is read-only.
+permissions:
+  contents: write
+
 jobs:
   release_zip_file:
     name: Prepare release asset
