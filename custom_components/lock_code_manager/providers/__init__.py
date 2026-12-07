@@ -1,31 +1,109 @@
-"""Lock provider implementations."""
+"""
+Lock provider implementations.
+
+The providers for other integrations are imported on first use, not here.
+Importing one imports its integration too (Matter brings in the CHIP SDK, ZHA
+the Zigbee stack), and Home Assistant imports this package on its single
+import executor at startup, so every provider imported here delays startup by
+seconds, even for an integration that is not set up.
+"""
+
+import importlib
 
 from homeassistant.components.mqtt import DOMAIN as MQTT_DOMAIN
+from homeassistant.const import EVENT_COMPONENT_LOADED
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import ATTR_COMPONENT, EventComponentLoaded
 
 from ._base import BaseLock
-from .akuvox import AkuvoxLock
-from .matter import MatterLock
-from .schlage import SchlageLock
-from .virtual import VirtualLock
-from .yalexs_ble import YaleXSBLELock
-from .zha import ZHALock
 from .zigbee2mqtt import Z2M_IDENTIFIER_PREFIX, Zigbee2MQTTLock
-from .zwave_js import ZWaveJSLock
 from .zwave_js_ui import ZWaveJSUILock, parse_zwave_js_ui_identifier
 
-INTEGRATIONS_CLASS_MAP: dict[str, type[BaseLock]] = {
-    "local_akuvox": AkuvoxLock,
-    "matter": MatterLock,
-    "schlage": SchlageLock,
-    "virtual": VirtualLock,
-    "yalexs_ble": YaleXSBLELock,
-    "zha": ZHALock,
-    "zwave_js": ZWaveJSLock,
+# Integration domain -> (provider module, provider class).
+PROVIDER_MODULES: dict[str, tuple[str, str]] = {
+    "local_akuvox": ("akuvox", "AkuvoxLock"),
+    "matter": ("matter", "MatterLock"),
+    "schlage": ("schlage", "SchlageLock"),
+    "virtual": ("virtual", "VirtualLock"),
+    "yalexs_ble": ("yalexs_ble", "YaleXSBLELock"),
+    "zha": ("zha", "ZHALock"),
+    "zwave_js": ("zwave_js", "ZWaveJSLock"),
 }
 
+# The providers imported so far, by integration domain.
+INTEGRATIONS_CLASS_MAP: dict[str, type[BaseLock]] = {}
+
 # Selector allowlist; wider than what resolves, because mqtt is per-device.
-CONFIG_FLOW_PLATFORMS: tuple[str, ...] = (*INTEGRATIONS_CLASS_MAP, MQTT_DOMAIN)
+CONFIG_FLOW_PLATFORMS: tuple[str, ...] = (*PROVIDER_MODULES, MQTT_DOMAIN)
+
+
+def load_provider_class(domain: str) -> type[BaseLock] | None:
+    """
+    Return the provider for ``domain``, importing its module if needed.
+
+    None if no provider ships for ``domain``. In the event loop, call this only
+    for a provider ``async_load_providers`` already imported: an import there
+    blocks the loop, and Home Assistant reports it.
+    """
+    if (lock_cls := INTEGRATIONS_CLASS_MAP.get(domain)) is not None:
+        return lock_cls
+    if (target := PROVIDER_MODULES.get(domain)) is None:
+        return None
+    module_name, class_name = target
+    module = importlib.import_module(f"{__name__}.{module_name}")
+    lock_cls = getattr(module, class_name)
+    if not (isinstance(lock_cls, type) and issubclass(lock_cls, BaseLock)):
+        raise TypeError(f"{module.__name__}.{class_name} is not a BaseLock")
+    INTEGRATIONS_CLASS_MAP[domain] = lock_cls
+    return lock_cls
+
+
+def _load_provider_classes(domains: list[str]) -> None:
+    """Import the providers for ``domains``; runs in the import executor."""
+    for domain in domains:
+        load_provider_class(domain)
+
+
+async def _async_load_provider_classes(hass: HomeAssistant, domains: list[str]) -> None:
+    """Import the providers for ``domains`` that are not imported yet."""
+    if missing := [d for d in domains if d not in INTEGRATIONS_CLASS_MAP]:
+        await hass.async_add_import_executor_job(_load_provider_classes, missing)
+
+
+async def async_load_providers(hass: HomeAssistant) -> None:
+    """
+    Import the providers of the integrations in use, off the event loop.
+
+    In use means loaded, or holding a config entry (a disabled entry included:
+    its locks can still be configured, and resolving them must not import in
+    the event loop). A provider whose integration loads later is imported when
+    it loads. Any other provider is imported when ``resolve_provider_class``
+    first needs it.
+    """
+
+    @callback
+    def _needs_provider(event_data: EventComponentLoaded) -> bool:
+        domain = event_data[ATTR_COMPONENT]
+        return domain in PROVIDER_MODULES and domain not in INTEGRATIONS_CLASS_MAP
+
+    async def _component_loaded(event: Event[EventComponentLoaded]) -> None:
+        await _async_load_provider_classes(hass, [event.data[ATTR_COMPONENT]])
+
+    # Listen first: an integration that loads during the import below is
+    # caught here. A provider imported twice over is skipped the second time.
+    hass.bus.async_listen(
+        EVENT_COMPONENT_LOADED, _component_loaded, event_filter=_needs_provider
+    )
+    await _async_load_provider_classes(
+        hass,
+        [
+            domain
+            for domain in PROVIDER_MODULES
+            if domain in hass.config.components
+            or hass.config_entries.async_entries(domain, include_ignore=False)
+        ],
+    )
 
 
 def resolve_provider_class(
@@ -41,7 +119,7 @@ def resolve_provider_class(
     never fall back to a guessed provider.
     """
     if platform != MQTT_DOMAIN:
-        return INTEGRATIONS_CLASS_MAP.get(platform)
+        return load_provider_class(platform)
     if device_entry is None:
         return None
     values = [

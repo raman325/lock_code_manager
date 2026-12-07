@@ -23,33 +23,40 @@ updates:
       - "dependencies"
       - "python"
     ignore:
-      # pytest-homeassistant-custom-component pins pytest EXACTLY, because it
-      # carries the whole of HA core's test requirements. Raising our floor past
-      # that pin cannot resolve, however long the pull request stays open, so
-      # the only move is to let phacc bring pytest forward on its own schedule.
+      # pytest-homeassistant pins pytest EXACTLY, because it carries HA core's
+      # test requirements. Raising our floor past that pin cannot resolve,
+      # however long the pull request stays open, so the only move is to let
+      # pytest-homeassistant bring pytest forward on its own schedule.
       - dependency-name: pytest
+      # These mirror the versions Home Assistant pins in its integration
+      # manifests and its own requirements. Dependabot would move them to their
+      # newest releases instead, ahead of the Home Assistant under test, so they
+      # move by hand with pytest-homeassistant.
+      # test_dev_requirements_match_the_home_assistant_under_test names any
+      # left behind, and fails if one pinned by Home Assistant is missing here.
+      - dependency-name: "aioesphomeapi"
+      - dependency-name: "aiofiles"
+      - dependency-name: "aiohasupervisor"
+      - dependency-name: "aiousbwatcher"
+      - dependency-name: "av"
+      - dependency-name: "debugpy"
+      - dependency-name: "fnv-hash-fast"
+      - dependency-name: "ha-silabs-firmware-client"
+      - dependency-name: "matter-python-client"
+      - dependency-name: "numpy"
+      - dependency-name: "psutil-home-assistant"
+      - dependency-name: "pyserial"
+      - dependency-name: "PyTurboJPEG"
+      - dependency-name: "SQLAlchemy"
+      - dependency-name: "universal-silabs-flasher"
+      - dependency-name: "zha"
+      - dependency-name: "zha-quirks"
+      - dependency-name: "zwave-js-server-python"
     groups:
-      # HA pins these exactly (directly or via integration manifests), so they
-      # must move in lockstep with the homeassistant version under test.
       homeassistant:
         patterns:
           - "homeassistant"
-          - "pytest-homeassistant-custom-component"
-          - "aioesphomeapi"
-          - "aiofiles"
-          - "aiousbwatcher"
-          - "colorlog"
-          - "debugpy"
-          - "ha-silabs-firmware-client"
-          - "matter-python-client"
-          - "pyserial"
-          - "pyudev"
-          - "universal-silabs-flasher"
-          - "usb-devices"
-          - "zeroconf"
-          - "zha"
-          - "zha-quirks"
-          - "zwave-js-server-python"
+          - "pytest-homeassistant"
   - package-ecosystem: npm
     directory: "/" # Location of package manifests
     schedule:

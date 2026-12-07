@@ -9,6 +9,13 @@ on:
   pull_request:
     branches: [main, "feature/**"]
 
+# Checks only read the repository. Reusable workflows called from here
+# (python-checks.yml, frontend-checks.yml) inherit this. dorny/paths-filter
+# lists a pull request's changed files through the API, hence pull-requests.
+permissions:
+  contents: read
+  pull-requests: read
+
 concurrency:
   group: integration-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
