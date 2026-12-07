@@ -13,9 +13,9 @@
     "schedule",
     "template",
     "virtual",
+    "yalexs_ble",
     "zha",
-    "zwave_js",
-    "yalexs_ble"
+    "zwave_js"
   ],
   "categories": [
     "security_safety.locks_access"
