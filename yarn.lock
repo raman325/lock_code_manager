@@ -7,10 +7,10 @@
   resolved "https://registry.npmjs.org/@aashutoshrathi/word-wrap/-/word-wrap-1.2.6.tgz"
   integrity sha512-1Yjs2SvM8TflER/OD3cOjhWWOZb58A2t7wpE2S9XfBYTiIl+XFhQG2bjy4Pu1I+EAlCNUzRDYDdFwFYUKvXcIA==
 
-"@antithesishq/bombadil@0.8.0":
-  version "0.8.0"
-  resolved "https://registry.yarnpkg.com/@antithesishq/bombadil/-/bombadil-0.8.0.tgz#9196a480e011dce600c055d639b95436018c2670"
-  integrity sha512-BVMjC4vDR2wOhSS0uWMiS3KqVWb8Y9BdN+KiJwBSXi7+vZ5HkLkBfTCk83Dal5E0Evb3wSOT46SFxLgNCGXbmQ==
+"@antithesishq/bombadil@0.8.1":
+  version "0.8.1"
+  resolved "https://registry.yarnpkg.com/@antithesishq/bombadil/-/bombadil-0.8.1.tgz#bf54f6ea8c7c4f7cd5addaa6e13cf9d1e09d570e"
+  integrity sha512-Te7Xa2VfQiZI93yY7trWh76xOzUQZRjOGRGxY38c2lHax0Z0blaf+PQO/0yAEUApv9rGSG0SJKv7rtRxsUVXQg==
 
 "@babel/code-frame@^7.29.7":
   version "7.29.7"
