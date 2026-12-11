@@ -30,6 +30,8 @@ export interface HomeAssistant {
     connection: Connection;
     resources: object;
     states: HassEntityStates;
+    // The signed-in user. Optional because a test's mock hass may not set it.
+    user?: { is_admin: boolean };
     // Home Assistant's own signature, which carries more than the void this
     // used to claim: a service declaring a response hands it back here, and
     // `generate_pin` is one.
