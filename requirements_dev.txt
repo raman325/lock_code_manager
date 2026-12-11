@@ -9,7 +9,7 @@ colorlog==6.12.0
 debugpy==1.8.22
 fnv-hash-fast==2.0.3
 ha-silabs-firmware-client==0.4.0
-homeassistant>=2026.11.3
+homeassistant>=2026.12.1
 matter-python-client==1.5.5
 numpy==2.3.2
 psutil-home-assistant==0.0.1
