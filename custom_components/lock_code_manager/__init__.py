@@ -59,6 +59,7 @@ from homeassistant.helpers.issue_registry import (
     async_create_issue,
     async_delete_issue,
 )
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util import slugify
 
 from .const import (
@@ -907,7 +908,10 @@ async def async_setup(hass: HomeAssistant, config: Config) -> bool:
         )
         return {"deobfuscated_text": wrapped, "summary": summary}
 
-    hass.services.async_register(
+    # Admin-only: a diagnostic tool for the logs, which only admins can read,
+    # and its answer is plaintext PINs. No dashboard needs it.
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_DEOBFUSCATE_LOG,
         _deobfuscate_log,

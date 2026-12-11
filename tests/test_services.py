@@ -15,6 +15,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
 )
 
+from homeassistant.auth.models import User
 from homeassistant.components.event import (
     ATTR_EVENT_TYPE,
     DOMAIN as EVENT_DOMAIN,
@@ -32,8 +33,8 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.lock_code_manager.const import (
@@ -258,6 +259,38 @@ async def test_deobfuscate_log_service_round_trips_configured_pins(
         "matched": 2,
         "unmatched_tokens": ["pin#deadbeef"],
     }
+
+
+async def test_deobfuscate_log_service_is_admin_only(
+    hass: HomeAssistant,
+    mock_lock_config_entry,
+    lock_code_manager_config_entry,
+    hass_read_only_user: User,
+    hass_admin_user: User,
+) -> None:
+    """deobfuscate_log answers in plaintext PINs, so only an admin may call it."""
+    token = mask_pin("1234", 1, hass.data[DOMAIN]["instance_id"])
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_DEOBFUSCATE_LOG,
+            {ATTR_TEXT: token},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        SERVICE_DEOBFUSCATE_LOG,
+        {ATTR_TEXT: token},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    assert response is not None
+    assert "1234" in response["deobfuscated_text"]
 
 
 async def test_the_actions_still_answer_once_every_entry_has_unloaded(
