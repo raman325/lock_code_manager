@@ -752,7 +752,10 @@ class LockCodeManagerUserCard extends LcmSlotCardBase {
                                   </span>`
                         }
                         ${
-                            mode === 'masked_with_reveal' && hasPin && this._editingField !== 'pin'
+                            mode === 'masked_with_reveal' &&
+                            hasPin &&
+                            this._editingField !== 'pin' &&
+                            this._isAdmin()
                                 ? html`<ha-icon-button
                                       class="reveal"
                                       .path=${this._revealed ? mdiEyeOff : mdiEye}
@@ -819,7 +822,9 @@ class LockCodeManagerUserCard extends LcmSlotCardBase {
         );
     }
 
-    private _renderAddConditionButton(): TemplateResult {
+    private _renderAddConditionButton(): TemplateResult | typeof nothing {
+        // Setting a condition is admin-only on the backend.
+        if (!this._isAdmin()) return nothing;
         return html`
             <button
                 class="add-condition-btn"
@@ -869,26 +874,31 @@ class LockCodeManagerUserCard extends LcmSlotCardBase {
             ${
                 hasEntity
                     ? html`${this._renderConditionBlock(conditions.condition_entity!)}
-                          <span
-                              class="remove-link"
-                              role="button"
-                              tabindex="0"
-                              aria-label="Remove condition"
-                              @click=${() => this._removeCondition()}
-                              @keydown=${(e: KeyboardEvent) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                      e.preventDefault();
-                                      this._removeCondition();
-                                  }
-                              }}
-                          >
-                              <ha-svg-icon .path=${mdiDelete}></ha-svg-icon>
-                              Remove condition
-                          </span>`
+                      ${this._isAdmin() ? this._renderRemoveConditionLink() : nothing}`
                     : nothing
             }
             ${hasHelpers ? this._renderHelpers() : nothing}
         `;
+    }
+
+    /** Clearing a condition is admin-only on the backend. */
+    private _renderRemoveConditionLink(): TemplateResult {
+        return html`<span
+            class="remove-link"
+            role="button"
+            tabindex="0"
+            aria-label="Remove condition"
+            @click=${() => this._removeCondition()}
+            @keydown=${(e: KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    this._removeCondition();
+                }
+            }}
+        >
+            <ha-svg-icon .path=${mdiDelete}></ha-svg-icon>
+            Remove condition
+        </span>`;
     }
 
     /**
@@ -1168,7 +1178,7 @@ class LockCodeManagerUserCard extends LcmSlotCardBase {
         expanded: boolean,
         onToggle: () => void,
         content: TemplateResult,
-        headerExtra?: TemplateResult
+        headerExtra?: TemplateResult | typeof nothing
     ): TemplateResult {
         return html`
             <div class="collapsible-section">
@@ -1496,8 +1506,10 @@ class LockCodeManagerUserCard extends LcmSlotCardBase {
 
     // Consolidated edit handlers for name and pin fields
     private _startEditing(field: 'name' | 'pin'): void {
-        // Special handling for PIN: reveal first to show current value
-        if (field === 'pin' && !this._revealed) {
+        // Special handling for PIN: reveal first to show current value. A
+        // non-admin is served the PIN masked, so there is nothing to prefill:
+        // they type the new PIN into an empty field.
+        if (field === 'pin' && !this._revealed && this._isAdmin()) {
             this._revealed = true;
             this._revealedForEdit = true;
             this._unsubscribe();

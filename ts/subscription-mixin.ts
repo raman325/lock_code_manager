@@ -77,7 +77,19 @@ export function LcmSubscriptionMixin<T extends Constructor<LitElement & LcmSubsc
             return `Failed to subscribe: ${JSON.stringify(err)}`;
         }
 
+        /**
+         * Whether the signed-in user is an admin. The backend serves a
+         * non-admin masked codes and refuses its writes, so the cards hide
+         * the controls that would only fail. An unknown user counts as an
+         * admin: the backend still decides, and hiding controls on a guess
+         * would strand an admin.
+         */
+        protected _isAdmin(): boolean {
+            return this._hass?.user?.is_admin !== false;
+        }
+
         protected _shouldReveal(): boolean {
+            if (!this._isAdmin()) return false;
             const mode = this._config?.code_display ?? this._getDefaultCodeDisplay();
             return mode === 'unmasked' || (mode === 'masked_with_reveal' && this._revealed);
         }

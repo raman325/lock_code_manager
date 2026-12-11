@@ -50,6 +50,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
+    area_registry as ar,
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
@@ -440,7 +441,12 @@ async def test_resource_already_loaded_ui(
 
 @pytest.mark.parametrize(
     "config",
-    [{"mode": "yaml", "resources": [{"type": "module", CONF_URL: STRATEGY_PATH}]}],
+    [
+        {
+            "resource_mode": "yaml",
+            "resources": [{"type": "module", CONF_URL: STRATEGY_PATH}],
+        }
+    ],
 )
 async def test_resource_already_loaded_yaml(
     hass: HomeAssistant,
@@ -467,7 +473,12 @@ async def test_resource_already_loaded_yaml(
 
 @pytest.mark.parametrize(
     "config",
-    [{"mode": "yaml", "resources": [{"type": "module", CONF_URL: "fake_module.js"}]}],
+    [
+        {
+            "resource_mode": "yaml",
+            "resources": [{"type": "module", CONF_URL: "fake_module.js"}],
+        }
+    ],
 )
 async def test_resource_not_loaded_yaml(
     hass: HomeAssistant,
@@ -496,7 +507,12 @@ async def test_resource_not_loaded_yaml(
 
 @pytest.mark.parametrize(
     "config",
-    [{"mode": "yaml", "resources": [{"type": "module", CONF_URL: STRATEGY_PATH}]}],
+    [
+        {
+            "resource_mode": "yaml",
+            "resources": [{"type": "module", CONF_URL: STRATEGY_PATH}],
+        }
+    ],
 )
 async def test_resource_unload_skips_yaml_mode(
     hass: HomeAssistant,
@@ -4095,7 +4111,7 @@ async def test_migration_v5_moves_an_existing_slot_device_to_its_user(
     # the test passed and the migration did nothing on a real instance.
     before = dev_reg.async_get_or_create(
         config_entry_id=config_entry.entry_id,
-        **build_slot_device_info(config_entry, 1),
+        **build_slot_device_info(config_entry, 1).as_dict(),
     )
     assert before.config_subentry_id is None
 
@@ -4768,7 +4784,9 @@ async def test_migration_reslugs_entity_ids_onto_the_user_name(
         config_entry=entry,
         suggested_object_id="all_locks_code_slot_1_pin",
     )
-    ent_reg.async_update_entity(before.entity_id, area_id="kitchen")
+    # The registry refuses an area that does not exist.
+    kitchen = ar.async_get(hass).async_create("Kitchen")
+    ent_reg.async_update_entity(before.entity_id, area_id=kitchen.id)
     assert before.entity_id == "text.all_locks_code_slot_1_pin"
 
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -4780,7 +4798,7 @@ async def test_migration_reslugs_entity_ids_onto_the_user_name(
     assert after == "text.all_locks_raman_pin"
     # Same registry entry, so everything hanging off it came along.
     assert ent_reg.async_get(after).id == before.id
-    assert ent_reg.async_get(after).area_id == "kitchen"
+    assert ent_reg.async_get(after).area_id == kitchen.id
 
     # Nothing rewrites an entity id stored inside an automation, so the user
     # is handed the mapping rather than left to discover it. A notification

@@ -59,6 +59,7 @@ from homeassistant.helpers.issue_registry import (
     async_create_issue,
     async_delete_issue,
 )
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.util import slugify
 
 from .const import (
@@ -907,7 +908,10 @@ async def async_setup(hass: HomeAssistant, config: Config) -> bool:
         )
         return {"deobfuscated_text": wrapped, "summary": summary}
 
-    hass.services.async_register(
+    # Admin-only: a diagnostic tool for the logs, which only admins can read,
+    # and its answer is plaintext PINs. No dashboard needs it.
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_DEOBFUSCATE_LOG,
         _deobfuscate_log,
@@ -1331,7 +1335,7 @@ def _async_reclaim_entities_from_foreign_devices(
         slot_device = dev_reg.async_get_or_create(
             config_entry_id=entry_id,
             config_subentry_id=subentry_id_for_slot(config_entry, slot_num),
-            **build_slot_device_info(config_entry, slot_num),
+            **build_slot_device_info(config_entry, slot_num).as_dict(),
         )
         _LOGGER.debug(
             "%s (%s): Moving %s onto its slot device",

@@ -617,7 +617,11 @@ class LockCodesCard extends LockCodesCardBase {
         if (isEditing && isUnmanaged) {
             return this._renderCodeEditMode(slot);
         }
-        return this._renderCodeDisplayMode(slot, mode, isUnmanaged && !isEditing);
+        return this._renderCodeDisplayMode(
+            slot,
+            mode,
+            isUnmanaged && !isEditing && this._isAdmin()
+        );
     }
 
     private _renderCodeEditMode(slot: LockCoordinatorSlotData): TemplateResult {
@@ -686,7 +690,7 @@ class LockCodesCard extends LockCodesCardBase {
                     ${this._formatCode(slot)}
                 </span>
                 ${
-                    mode === 'masked_with_reveal' && this._canReveal(slot)
+                    mode === 'masked_with_reveal' && this._isAdmin() && this._canReveal(slot)
                         ? html`<span class="slot-code-actions">
                               <ha-icon-button
                                   class="lcm-reveal-button"

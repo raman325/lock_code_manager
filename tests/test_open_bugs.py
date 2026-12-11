@@ -397,6 +397,8 @@ async def test_reauth_completes_with_an_overlap_the_entry_already_has(
     _entry(hass, "second", LOCK_1_ENTITY_ID, {1: "other"})
 
     result = await _async_reauth(hass, entry, gone, [LOCK_1_ENTITY_ID])
+    # Finishing reauth reloads the entry; let that finish inside the test.
+    await hass.async_block_till_done()
 
     assert result.get("errors") in (None, {})
     assert result.get("reason") == "locks_updated"

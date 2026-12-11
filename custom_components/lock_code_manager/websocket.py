@@ -359,6 +359,21 @@ def ws_handle_service_errors(
     return wrapper
 
 
+def _may_reveal(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> bool:
+    """
+    Whether to send PINs unmasked: asked for, and the user is an admin.
+
+    A non-admin asking is served masked codes, not an error, so a card set to
+    show codes still works on a non-admin dashboard (a wall tablet, say).
+    Home Assistant does not treat non-admins as a security boundary, and the
+    PIN entities' states remain readable to them; this keeps the cards in
+    line with Home Assistant's own admin-only screens.
+    """
+    return bool(msg["reveal"]) and connection.user.is_admin
+
+
 async def async_setup(hass: HomeAssistant) -> bool:
     """Enable the websocket_commands."""
     websocket_api.async_register_command(hass, get_config_entry_data)
@@ -678,7 +693,7 @@ async def subscribe_lock_codes(
     - LCM entity states change (enabled, active, name, configured PIN)
     """
     lock_entity_id = msg[ATTR_LOCK_ENTITY_ID]
-    reveal = msg["reveal"]
+    reveal = _may_reveal(connection, msg)
     lock = get_managed_locks(hass).get(lock_entity_id)
     if not lock:
         connection.send_error(
@@ -1042,7 +1057,7 @@ async def subscribe_code_slot(
     - Calendar entity state changes (for event-based access control)
     """
     slot_num = _slot_from(hass, config_entry, msg)
-    reveal = msg["reveal"]
+    reveal = _may_reveal(connection, msg)
 
     if not get_entry_config(config_entry).has_slot(slot_num):
         connection.send_error(
@@ -1177,6 +1192,7 @@ async def subscribe_code_slot(
     _send_update(calendar_next_event)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "lock_code_manager/write_unmanaged_code",
@@ -1204,6 +1220,7 @@ async def ws_set_usercode(
     connection.send_result(msg["id"], {"success": True})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "lock_code_manager/clear_unmanaged_code",
@@ -1228,6 +1245,7 @@ async def ws_clear_usercode(
     connection.send_result(msg["id"], {"success": True})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "lock_code_manager/set_condition",
@@ -1281,6 +1299,7 @@ async def ws_set_slot_condition(
         )
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "lock_code_manager/clear_condition",
