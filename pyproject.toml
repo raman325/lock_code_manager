@@ -144,6 +144,13 @@ norecursedirs = [".git", "testing_config", ".hypothesis"]
 # sync/teardown paths surface as an unbounded wait rather than a failure, and
 # without this they reach CI as a job timeout with no test named.
 timeout = 60
+# Home Assistant's own HTTP server keys its aiohttp app and requests with plain
+# strings (components/http: server.py, auth.py, const.py), and aiohttp warns
+# once per test that sets it up -- most of the suite. Not ours to fix; scoped
+# to that package so the warning still shows for any other code.
+filterwarnings = [
+    "ignore::aiohttp.web_exceptions.NotAppKeyWarning:homeassistant\\.components\\.http",
+]
 
 [tool.mypy]
 ignore_missing_imports = true
