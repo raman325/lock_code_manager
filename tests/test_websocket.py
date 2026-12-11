@@ -3819,3 +3819,116 @@ async def test_a_code_removed_at_the_keypad_leaves_the_lock_card(
     await hass.async_block_till_done()
 
     assert lock_codes(hass, LOCK_1_ENTITY_ID).get(7) in (None, SlotCode.EMPTY)
+
+
+@pytest.mark.parametrize(
+    ("command", "helper", "fields"),
+    [
+        (
+            "write_unmanaged_code",
+            "async_set_usercode",
+            {
+                ATTR_LOCK_ENTITY_ID: LOCK_1_ENTITY_ID,
+                ATTR_CODE_SLOT: 3,
+                ATTR_USERCODE: "9999",
+            },
+        ),
+        (
+            "clear_unmanaged_code",
+            "async_clear_usercode",
+            {ATTR_LOCK_ENTITY_ID: LOCK_1_ENTITY_ID, ATTR_CODE_SLOT: 3},
+        ),
+        (
+            "set_condition",
+            "async_set_slot_condition",
+            {ATTR_SLOT: 1, "entity_id": "input_boolean.anything"},
+        ),
+        ("clear_condition", "async_clear_slot_condition", {ATTR_SLOT: 1}),
+    ],
+)
+async def test_write_commands_refuse_a_non_admin(
+    hass: HomeAssistant,
+    mock_lock_config_entry,
+    lock_code_manager_config_entry,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+    command: str,
+    helper: str,
+    fields: dict[str, Any],
+) -> None:
+    """A non-admin is refused every write, before anything reaches the lock."""
+    ws_client = await hass_ws_client(hass, hass_read_only_access_token)
+    if command.endswith("condition"):
+        fields = {
+            ATTR_CONFIG_ENTRY_ID: lock_code_manager_config_entry.entry_id,
+            **fields,
+        }
+
+    with patch(
+        f"custom_components.lock_code_manager.websocket.{helper}", AsyncMock()
+    ) as write:
+        await ws_client.send_json(
+            {"id": 1, "type": f"lock_code_manager/{command}", **fields}
+        )
+        msg = await ws_client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+    write.assert_not_awaited()
+
+
+async def test_subscribe_lock_codes_masks_for_a_non_admin_asking_to_reveal(
+    hass: HomeAssistant,
+    mock_lock_config_entry,
+    lock_code_manager_config_entry,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
+    """A non-admin asking to reveal is served masked codes, not an error."""
+    ws_client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "lock_code_manager/subscribe_lock_codes",
+            ATTR_LOCK_ENTITY_ID: LOCK_1_ENTITY_ID,
+            "reveal": True,
+        }
+    )
+    msg = await ws_client.receive_json()
+    assert msg["success"]
+
+    event = await ws_client.receive_json()
+    slots = {slot[ATTR_SLOT]: slot for slot in event["event"][CONF_SLOTS]}
+    assert slots[1][ATTR_CODE] is None
+    assert slots[1][ATTR_CODE_LENGTH] == 4
+    assert "1234" not in str(event["event"])
+
+
+async def test_subscribe_code_slot_masks_for_a_non_admin_asking_to_reveal(
+    hass: HomeAssistant,
+    mock_lock_config_entry,
+    lock_code_manager_config_entry,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
+    """A non-admin asking to reveal a slot is served it masked."""
+    ws_client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "lock_code_manager/subscribe_code_slot",
+            ATTR_CONFIG_ENTRY_ID: lock_code_manager_config_entry.entry_id,
+            ATTR_SLOT: 1,
+            "reveal": True,
+        }
+    )
+    msg = await ws_client.receive_json()
+    assert msg["success"], msg
+
+    event = await ws_client.receive_json()
+    data = event["event"]
+    assert data[CONF_PIN] is None
+    assert data[ATTR_PIN_LENGTH] == 4
+    assert "1234" not in str(data)
