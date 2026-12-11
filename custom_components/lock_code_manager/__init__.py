@@ -1335,7 +1335,7 @@ def _async_reclaim_entities_from_foreign_devices(
         slot_device = dev_reg.async_get_or_create(
             config_entry_id=entry_id,
             config_subentry_id=subentry_id_for_slot(config_entry, slot_num),
-            **build_slot_device_info(config_entry, slot_num),
+            **build_slot_device_info(config_entry, slot_num).as_dict(),
         )
         _LOGGER.debug(
             "%s (%s): Moving %s onto its slot device",
