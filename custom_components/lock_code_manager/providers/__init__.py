@@ -26,6 +26,7 @@ PROVIDER_MODULES: dict[str, tuple[str, str]] = {
     "matter": ("matter", "MatterLock"),
     "schlage": ("schlage", "SchlageLock"),
     "virtual": ("virtual", "VirtualLock"),
+    "yalexs_ble": ("yalexs_ble", "YaleXSBLELock"),
     "zha": ("zha", "ZHALock"),
     "zwave_js": ("zwave_js", "ZWaveJSLock"),
 }
