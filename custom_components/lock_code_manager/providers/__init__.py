@@ -25,6 +25,7 @@ PROVIDER_MODULES: dict[str, tuple[str, str]] = {
     "local_akuvox": ("akuvox", "AkuvoxLock"),
     "matter": ("matter", "MatterLock"),
     "schlage": ("schlage", "SchlageLock"),
+    "schlage_sense": ("schlage", "SchlageLock"),
     "virtual": ("virtual", "VirtualLock"),
     "zha": ("zha", "ZHALock"),
     "zwave_js": ("zwave_js", "ZWaveJSLock"),

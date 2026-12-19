@@ -1,5 +1,5 @@
 """
-Schlage WiFi lock provider.
+Schlage lock provider.
 
 Schlage locks manage access codes by name rather than numeric slot numbers.
 This provider bridges that gap by tagging code names with a slot prefix
@@ -7,9 +7,7 @@ in the format ``lcm:<slot>:<friendly name>`` (older releases wrote
 ``[LCM:<slot>]``, which is still read). A code without the tag is not Lock
 Code Manager's: it is never read as a slot, renamed or deleted.
 
-All lock operations go through the Home Assistant Schlage integration
-services (``schlage.get_codes``, ``schlage.add_code``,
-``schlage.delete_code``).
+Keypad actions use the lock entity platform (schlage or schlage_sense).
 
 PINs are write-only from the Schlage API perspective: the ``get_codes``
 service returns masked PINs (``****``), so occupied slots report
@@ -50,7 +48,7 @@ SCHLAGE_DOMAIN = "schlage"
 @dataclass(repr=False, eq=False)
 class SchlageLock(BaseLock):
     """
-    Schlage WiFi lock provider implementation.
+    Schlage lock provider implementation.
 
     Codes on Schlage locks are identified by friendly name, not by slot
     number.  This provider assigns virtual slot numbers by embedding a
@@ -68,7 +66,7 @@ class SchlageLock(BaseLock):
     @override
     def domain(self) -> str:
         """Return integration domain."""
-        return SCHLAGE_DOMAIN
+        return self.lock.platform
 
     @property
     @override
@@ -84,13 +82,13 @@ class SchlageLock(BaseLock):
 
     async def _async_get_codes(self) -> dict[str, dict[str, str]]:
         """
-        Call ``schlage.get_codes`` and return the response dict.
+        Call ``get_codes`` and return the response dict.
 
         Returns a dict mapping access-code IDs to ``{"name": ..., "code": ...}``.
         """
         entity_id = self.lock.entity_id
         response = await self.async_call_service(
-            SCHLAGE_DOMAIN,
+            self.domain,
             "get_codes",
             service_data={"entity_id": entity_id},
             return_response=True,
@@ -117,7 +115,7 @@ class SchlageLock(BaseLock):
         """Add a new code with the given name and PIN; a refusal is ``code_slot``'s."""
         entity_id = self.lock.entity_id
         await self.async_call_service(
-            SCHLAGE_DOMAIN,
+            self.domain,
             "add_code",
             service_data={"entity_id": entity_id, "name": name, "code": code},
             code_slot=code_slot,
@@ -127,7 +125,7 @@ class SchlageLock(BaseLock):
         """Delete a code by its full name (including any Lock Code Manager tag)."""
         entity_id = self.lock.entity_id
         await self.async_call_service(
-            SCHLAGE_DOMAIN,
+            self.domain,
             "delete_code",
             service_data={"entity_id": entity_id, "name": name},
         )
@@ -244,6 +242,20 @@ class SchlageLock(BaseLock):
 
             effective_name = name or existing_friendly_name
             tagged_name = _make_tagged_name(code_slot, effective_name)
+
+            if self.domain == "schlage_sense" and (
+                len(pin) != 4
+                or not pin.isascii()
+                or not pin.isdigit()
+                or not tagged_name.isprintable()
+                or tagged_name.strip() != tagged_name
+                or len(tagged_name.encode("utf-8")) > 32
+            ):
+                raise CodeRejectedError(
+                    code_slot,
+                    self.lock.entity_id,
+                    "invalid Schlage Sense PIN or code name",
+                )
 
             # Clear any existing code on this slot before adding. Schlage rejects
             # add_code with a duplicate name, and eventual consistency in the cloud

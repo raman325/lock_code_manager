@@ -10,6 +10,7 @@
     "matter",
     "mqtt",
     "schlage",
+    "schlage_sense",
     "schedule",
     "template",
     "virtual",
