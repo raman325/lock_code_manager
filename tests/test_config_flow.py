@@ -2546,6 +2546,8 @@ async def test_reauth_says_when_the_lock_swapped_in_cannot_report(
     assert result["type"] == "abort"
     assert result["reason"] == "locks_updated"
     assert entry.data[CONF_LOCKS] == [LOCK_2_ENTITY_ID]
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_reauth_swaps_in_a_lock_that_reports_free_slots(
@@ -2558,6 +2560,8 @@ async def test_reauth_swaps_in_a_lock_that_reports_free_slots(
     assert result["type"] == "abort"
     assert result["reason"] == "locks_updated"
     assert entry.data[CONF_LOCKS] == [LOCK_2_ENTITY_ID]
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_options_flow_refuses_a_lock_it_cannot_read(
