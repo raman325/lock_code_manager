@@ -3557,10 +3557,10 @@ hasown@^2.0.0, hasown@^2.0.1, hasown@^2.0.2:
   dependencies:
     function-bind "^1.1.2"
 
-home-assistant-js-websocket@^9.10.0:
-  version "9.10.0"
-  resolved "https://registry.yarnpkg.com/home-assistant-js-websocket/-/home-assistant-js-websocket-9.10.0.tgz#00f93b619a5a31d9b8966d643b3a89918fba8934"
-  integrity sha512-ZKRsTq9PGfggGOzNdP1rHVIa1gBqgtr48LbKP6CoObbwFhdFAnVvKZsZjBv2FTAadF8LTsc5VQ0cu2y7GakrkA==
+home-assistant-js-websocket@^9.11.0:
+  version "9.11.0"
+  resolved "https://registry.yarnpkg.com/home-assistant-js-websocket/-/home-assistant-js-websocket-9.11.0.tgz#23eeb23c714fe6fc6dc1fda9be4df9156012d859"
+  integrity sha512-LgLG7F44z16VNIjKR83aBcOnOwuCAHI1GXWRjyJRXdM7ZLP0UUtL9iOxx2wiVYFxLEma6FxRGqUvKMGqCsylbw==
 
 html-encoding-sniffer@^7.0.0:
   version "7.0.0"
