@@ -2,6 +2,9 @@
 name-template: "$RESOLVED_VERSION"
 tag-template: "$RESOLVED_VERSION"
 change-template: "- $CHANGE_TITLE $CHANGE_AUTHORS ($CHANGE_REFERENCE)"
+# Credit only the PR author, as v7 did: $CHANGE_AUTHORS also lists commit
+# co-authors, which would @-mention whoever a Co-Authored-By trailer maps to.
+pr-template: "- $CHANGE_TITLE @$PR_AUTHOR ($CHANGE_REFERENCE)"
 sort-direction: ascending
 
 # Note: Autolabeling is handled by .github/workflows/labeler.yaml
