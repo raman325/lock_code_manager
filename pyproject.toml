@@ -136,6 +136,12 @@ expected-line-ending-format = "LF"
 overgeneral-exceptions = ["BaseException", "Exception", "HomeAssistantError"]
 
 [tool.pytest.ini_options]
+# respx (pulled in by pytest-homeassistant) registers a pytest plugin that
+# imports httpx. When it loads before Home Assistant's plugin calls
+# httpx2.alias_httpx(), the whole run dies at startup with "httpx was already
+# imported". Nothing here uses respx's fixtures; Home Assistant core disables
+# the plugin the same way.
+addopts = "-p no:respx"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
