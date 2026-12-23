@@ -2055,11 +2055,19 @@ async def async_configure_flow(
     lock to read, or a read that never waits, as the mock lock's does -- is
     answered in the submitting request itself, so there is nothing to wait
     out (#1639).
+
+    A reauth that ends in ``async_update_reload_and_abort`` schedules the
+    entry's reload as a background task. It is waited out here, while Home
+    Assistant is still running: left for teardown, the reload runs after the
+    final write, and the reauth repair it deletes leaves the issue registry's
+    save behind as a lingering timer.
     """
     result = await hass.config_entries.flow.async_configure(flow_id, user_input)
     while result["type"] == FlowResultType.SHOW_PROGRESS:
         await hass.async_block_till_done()
         result = await hass.config_entries.flow.async_configure(flow_id)
+    if result["type"] == FlowResultType.ABORT:
+        await hass.async_block_till_done()
     return result
 
 
