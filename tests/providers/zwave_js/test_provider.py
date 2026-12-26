@@ -1218,8 +1218,18 @@ async def test_async_get_capabilities_other_types_only_is_not_told_to_re_intervi
     assert "re-interview" not in str(raised.value).lower()
 
 
+_ZERO_PIN = {
+    _PIN_TYPE_STR: {
+        "num_slots": 0,
+        "min_length": 4,
+        "max_length": 10,
+        "supports_learn": False,
+    }
+}
+
+
 @pytest.mark.parametrize(
-    ("types", "pin_unsupported"),
+    ("types", "recovered", "raised", "pin_unsupported"),
     [
         # Only other credential types: no PINs on the lock, nothing to clear.
         (
@@ -1232,21 +1242,15 @@ async def test_async_get_capabilities_other_types_only_is_not_told_to_re_intervi
                 }
             },
             True,
+            LockHasNoPinType,
+            True,
         ),
         # No types listed: the interview is incomplete, it may hold codes.
-        ({}, False),
-        # A PIN type whose count is unknown: it may hold codes.
-        (
-            {
-                _PIN_TYPE_STR: {
-                    "num_slots": 0,
-                    "min_length": 4,
-                    "max_length": 10,
-                    "supports_learn": False,
-                }
-            },
-            False,
-        ),
+        ({}, True, LockCannotHoldPins, False),
+        # Zero PIN slots after the lock answered: it may hold codes.
+        (_ZERO_PIN, True, LockCannotHoldPins, False),
+        # Zero PIN slots and the lock unreached: it may hold codes.
+        (_ZERO_PIN, False, LockCodeManagerProviderError, False),
     ],
 )
 async def test_failed_setup_marks_pin_unsupported_only_without_a_pin_type(
@@ -1254,6 +1258,8 @@ async def test_failed_setup_marks_pin_unsupported_only_without_a_pin_type(
     mock_access_control: MagicMock,
     mock_lock_helpers: dict,
     types: dict,
+    recovered: bool,
+    raised: type[Exception],
     pin_unsupported: bool,
 ) -> None:
     """
@@ -1263,22 +1269,25 @@ async def test_failed_setup_marks_pin_unsupported_only_without_a_pin_type(
     capabilities, so the base flag is set from the error. Left False there,
     removing a slot would wait on a clear that can never be sent. Set for a
     lock whose view a re-interview may change, it would skip clearing PINs
-    the lock may still hold.
+    the lock may still hold. It starts True to show a stale flag from an
+    earlier probe is replaced, not kept.
     """
     mock_lock_helpers[
         "async_get_credential_capabilities"
     ].return_value = _caps_with_types(types)
-    # The 0-slot case's recovery query fails, as it does for a lock asleep.
+    zwave_js_lock.pin_unsupported = True
+
     with (
         patch.object(
             zwave_js_lock,
             "_async_recover_user_code_slot_count",
-            AsyncMock(return_value=False),
+            AsyncMock(return_value=recovered),
         ),
-        pytest.raises(LockCodeManagerProviderError),
+        pytest.raises(LockCodeManagerProviderError) as error,
     ):
         await zwave_js_lock._run_provider_setup_bounded(MagicMock())
 
+    assert type(error.value) is raised
     assert zwave_js_lock.pin_unsupported is pin_unsupported
 
 

@@ -836,6 +836,13 @@ class BaseLock:
                 # Nothing was cached, so a later revalidation re-probes.
                 self.pin_unsupported = True
                 raise
+            except Exception:
+                # Any other failure, the lock unreached included, may leave
+                # PINs on it: a flag left True by an earlier probe would skip
+                # clearing them. A clear that waits can still happen; a
+                # skipped one leaves a working PIN on the door.
+                self.pin_unsupported = False
+                raise
             self.pin_unsupported = CredentialType.PIN not in caps.credential_types
             if self.pin_unsupported:
                 # A degenerate-but-successful probe was just cached;

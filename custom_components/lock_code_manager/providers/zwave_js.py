@@ -442,9 +442,10 @@ class ZWaveJSLock(BaseLock):
         caps = await self._async_read_credential_capabilities()
         pin = caps["supported_credential_types"].get(_PIN_TYPE_STR)
 
-        # Whether the lock went unasked: a recovery query that could not
-        # reach it says nothing about its slots, only that it is asleep or
-        # out of range.
+        # Whether the recovery query failed. It may succeed once the lock is
+        # awake, so its failure is no answer about the lock's slots. A lock
+        # with no User Code Command Class gets no query: only a re-interview
+        # changes what it reports, so waiting will not help it.
         unasked = False
         if (
             pin is not None
@@ -492,9 +493,9 @@ class ZWaveJSLock(BaseLock):
             )
 
         # No PIN credential type at all. The driver lists no types for a
-        # User Credential CC lock whose interview never read them, and it
-        # lists a password instead of a PIN when a User Code CC lock says
-        # its codes may contain letters. Either way every PIN read fails in
+        # User Credential Command Class lock whose interview never read
+        # them, and it lists a password instead of a PIN when a User Code
+        # Command Class lock says its codes may contain letters. Either way every PIN read fails in
         # the driver with "out of range" (ZW0322) before reaching the lock,
         # so say which it is here (issue #1936). A lock listing only other
         # types (cards, fingerprints) really has no PINs to manage.
