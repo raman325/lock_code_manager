@@ -462,6 +462,7 @@ class FakeZWaveLock:
         max_credential_hash_length: int = 0,
         pin_lengths: tuple[int, int] = (4, 10),
         other_credential_types: tuple[int, ...] = (),
+        uc_codes_may_hold_letters: bool = False,
         codes: dict[int, str] | None = None,
         driver_version: str = "15.31.1",
     ) -> None:
@@ -483,6 +484,11 @@ class FakeZWaveLock:
         self.max_credential_hash_length = max_credential_hash_length
         self.pin_lengths = pin_lengths
         self.other_credential_types = other_credential_types
+        # AC:1610-1621: a User Code CC lock whose supported characters go
+        # beyond 0-9 has its codes listed as passwords, not PINs (#1936).
+        self.uc_type: int = (
+            UserCredentialType.PASSWORD if uc_codes_may_hold_letters else _PIN
+        )
         # Every fault not yet cleared; a spent one matches nothing more but
         # may still hold the exchange it met last.
         self.faults: list[NodeFault] = []
@@ -1189,9 +1195,9 @@ class FakeZWaveLock:
                 for kind in self._get(_U3C, "supportedCredentialTypes") or []
                 if (cap := self._get(_U3C, "credentialCapabilities", kind))
             }
-        # AC:401-423: one PIN type, its slot count the cached users count.
+        # AC:401-423: one type, its slot count the cached users count.
         return {
-            str(_PIN): {
+            str(self.uc_type): {
                 "numberOfCredentialSlots": self._get(_UC, "supportedUsers") or 0,
                 "minCredentialLength": 4,
                 "maxCredentialLength": 10,
@@ -1233,7 +1239,7 @@ class FakeZWaveLock:
 
     def _assert_valid_uc_type(self, kind: int) -> None:
         """AC:1979-1989: User Code CC holds only its one credential type."""
-        if kind != _PIN:
+        if kind != self.uc_type:
             raise zwave_error(
                 ZWaveErrorCode.ARGUMENT_INVALID,
                 f"Credential type {_driver_type_name(kind)} is not "
@@ -1294,7 +1300,7 @@ class FakeZWaveLock:
         code = self._get(_UC, LOCK_USERCODE_PROPERTY, slot)
         if code is None:
             return None
-        return {"userId": slot, "type": _PIN, "slot": slot, "data": code}
+        return {"userId": slot, "type": self.uc_type, "slot": slot, "data": code}
 
     def _u3c_cached_user(self, user_id: int) -> dict[str, Any] | None:
         """AC:1991-2027."""
@@ -1383,7 +1389,7 @@ class FakeZWaveLock:
         credentials = []
         for slot in range(1, (count or 0) + 1):
             answer = await self._ac_get_credential(
-                {"credentialType": _PIN, "credentialSlot": slot}
+                {"credentialType": self.uc_type, "credentialSlot": slot}
             )
             if cred := answer.get("credential"):
                 credentials.append(cred)

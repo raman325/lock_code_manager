@@ -1154,37 +1154,99 @@ async def test_async_get_capabilities_no_pin_type_says_to_re_interview(
     assert not isinstance(raised.value, LockHasNoPinType)
 
 
-async def test_async_get_capabilities_password_only_names_the_cause(
+_PASSWORD_ONLY = {
+    lock_helpers.CREDENTIAL_TYPE_MAP[UserCredentialType.PASSWORD]: {
+        "num_slots": 250,
+        "min_length": 4,
+        "max_length": 10,
+        "supports_learn": False,
+    }
+}
+
+
+async def test_a_user_code_lock_listed_as_passwords_is_managed_as_pins(
     zwave_js_lock: ZWaveJSLock,
     mock_access_control: MagicMock,
     mock_lock_helpers: dict,
 ) -> None:
     """
-    A lock whose codes the driver types as passwords says so.
+    Regression for #1936: a User Code lock's password slots are its PIN slots.
 
-    The driver lists a User Code CC lock's codes as passwords rather than
-    PINs when the lock reports it accepts letters, which leaves no PIN type
-    for Lock Code Manager. The message names that instead of guessing at
-    an incomplete interview.
+    The driver lists a User Code Command Class lock's one credential type as
+    password when the lock reports letters among its characters. Those are
+    the slots a PIN goes in, so they are reported as PIN capacity and every
+    read and write uses the password type.
     """
     mock_lock_helpers[
         "async_get_credential_capabilities"
-    ].return_value = _caps_with_types(
-        {
-            "password": {
-                "num_slots": 30,
-                "min_length": 4,
-                "max_length": 10,
-                "supports_learn": False,
-            }
-        }
+    ].return_value = _caps_with_types(_PASSWORD_ONLY)
+
+    caps = await zwave_js_lock.async_get_capabilities()
+
+    assert caps.bounded_slot_count(CredentialType.PIN) == 250
+    assert zwave_js_lock._pin_type is UserCredentialType.PASSWORD
+
+
+async def test_a_fresh_provider_reads_a_password_lock_as_pins(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A provider that never asked for capabilities still files PINs right.
+
+    Allocation reads a lock through a provider it builds for the read, so
+    the type is looked up on first use, not only at setup.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(_PASSWORD_ONLY)
+    mock_access_control.get_users_cached.return_value = [
+        UserData(
+            user_id=3,
+            active=True,
+            user_type=UserCredentialUserType.GENERAL,
+            user_name=None,
+        )
+    ]
+    mock_access_control.get_all_credentials_cached.return_value = [
+        CredentialData(user_id=3, type=UserCredentialType.PASSWORD, slot=3, data="4321")
+    ]
+
+    await zwave_js_lock.async_hard_refresh_codes([3])
+    users = await zwave_js_lock.async_get_users()
+
+    mock_access_control.get_credential.assert_awaited_once_with(
+        UserCredentialType.PASSWORD, 3
     )
+    [credential] = users[0].credentials
+    assert credential.type is CredentialType.PIN
+    assert credential.state == SlotCredential.known("4321")
 
-    with pytest.raises(LockCannotHoldPins, match="passwords") as raised:
-        await zwave_js_lock.async_get_capabilities()
 
-    # Its codes are still on the lock, typed as passwords: a release waits.
-    assert not isinstance(raised.value, LockHasNoPinType)
+async def test_passwords_on_a_user_credential_lock_are_not_pins(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A lock with User Credential Command Class lists passwords for real.
+
+    There a password is its own credential type, not the driver's label for
+    PIN slots, so a lock listing only passwords has no PINs to manage.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(_PASSWORD_ONLY)
+    user_credential = MagicMock(id=0x83)
+    with patch.object(
+        type(zwave_js_lock.node),
+        "command_classes",
+        new_callable=PropertyMock,
+        return_value=[*zwave_js_lock.node.command_classes, user_credential],
+    ):
+        with pytest.raises(LockHasNoPinType, match="password"):
+            await zwave_js_lock.async_get_capabilities()
 
 
 async def test_async_get_capabilities_other_types_only_is_not_told_to_re_interview(

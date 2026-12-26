@@ -74,7 +74,11 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.event import async_track_state_change_event
 
 from custom_components.lock_code_manager.const import (
@@ -1765,6 +1769,88 @@ class TestPacing:
             hass, freezer, fake_zwave_lock_entry, lock_entity, 2, max_ticks=80
         )
         assert fake_zwave_lock.sets[-1:] == [(2, "4321")]
+
+
+class TestUserCodesListedAsPasswords:
+    """
+    A User Code CC lock whose codes may hold letters: the driver lists them as passwords.
+
+    Z-Wave JS lists a User Code CC lock's slots under one credential type,
+    password when the lock reports characters beyond 0-9 (#1936, a Kaadas /
+    Alfred lock). They are still the slots Lock Code Manager writes PINs to.
+    """
+
+    @pytest.fixture
+    def fake_zwave_lock_options(self) -> dict[str, Any]:
+        """The lock reports letters among its supported characters."""
+        return {"uc_codes_may_hold_letters": True}
+
+    async def test_the_slots_sync_and_clear_through_the_password_type(
+        self,
+        hass: HomeAssistant,
+        freezer: FrozenDateTimeFactory,
+        fake_zwave_lock: FakeZWaveLock,
+        fake_zwave_lock_entry: MockConfigEntry,
+        lock_entity: er.RegistryEntry,
+    ) -> None:
+        """
+        Regression for #1936: the PINs are written, read back and cleared.
+
+        Asked for as PINs, every read failed in the driver with "Credential
+        slot 1 is out of range for credential type PINCode" (ZW0322) before
+        reaching the lock, and setup could not read the lock's codes.
+        """
+        for slot in ZWAVE_JS_LCM_CONFIG_SLOTS:
+            await _async_settle_in_sync(
+                hass, freezer, fake_zwave_lock_entry, lock_entity, slot
+            )
+
+        assert _setup_failure(hass, lock_entity) is None
+        for slot, config in ZWAVE_JS_LCM_CONFIG_SLOTS.items():
+            assert fake_zwave_lock.holds(slot) == config[CONF_PIN]
+
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_OFF,
+            target={
+                ATTR_ENTITY_ID: slot_entity_id(
+                    hass, SWITCH_DOMAIN, fake_zwave_lock_entry, 2, CONF_ENABLED
+                )
+            },
+            blocking=True,
+        )
+        await _async_settle_in_sync(
+            hass, freezer, fake_zwave_lock_entry, lock_entity, 2
+        )
+
+        assert fake_zwave_lock.clears == [2]
+        assert fake_zwave_lock.holds(2) is None
+
+    async def test_a_scoped_read_asks_for_the_password_type(
+        self,
+        hass: HomeAssistant,
+        fake_zwave_lock: FakeZWaveLock,
+        zwave_integration: MockConfigEntry,
+        lock_entity: er.RegistryEntry,
+    ) -> None:
+        """
+        The read allocation makes before issuing numbers answers, by slot.
+
+        That is the read #1936 failed on: a fresh provider, before setup,
+        asking for single slots.
+        """
+        fake_zwave_lock.program(3, "4321")
+        lock = ZWaveJSLock(
+            hass=hass,
+            dev_reg=dr.async_get(hass),
+            ent_reg=er.async_get(hass),
+            lock_config_entry=zwave_integration,
+            lock=lock_entity,
+        )
+
+        codes = await lock.async_hard_refresh_codes([3])
+
+        assert codes[3] == SlotCredential.known("4321")
 
 
 class TestInterviewedAsleep:
