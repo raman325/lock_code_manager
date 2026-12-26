@@ -66,6 +66,7 @@ from ..model.credentials import (
 from ..model.exceptions import (
     CodeRejectedError,
     DuplicateCodeError,
+    LockCannotHoldPins,
     LockCodeManagerProviderError,
     LockDisconnected,
     LockOperationFailed,
@@ -157,6 +158,7 @@ def _mapped_zwave_error(
 
 
 _PIN_TYPE_STR = lock_helpers.CREDENTIAL_TYPE_MAP[UserCredentialType.PIN_CODE]
+_PASSWORD_TYPE_STR = lock_helpers.CREDENTIAL_TYPE_MAP[UserCredentialType.PASSWORD]
 
 # Z-Wave UserCredentialType -> domain CredentialType. The domain vocabulary
 # is intentionally narrower than the Z-Wave one: types with no domain
@@ -471,22 +473,31 @@ class ZWaveJSLock(BaseLock):
             # capability fix (15.24.3). Surface the real remedy rather than
             # the base's misleading "does not advertise PIN credential
             # support" (issue #1298).
-            raise LockCodeManagerProviderError(
+            raise LockCannotHoldPins(
                 f"{self.lock.entity_id}: lock reports no usable PIN slots -- "
                 "the node interview is likely incomplete or the Z-Wave JS "
                 "driver is older than 15.24.3. Re-interview the lock with it "
                 "awake and update Z-Wave JS, then reload."
             )
 
-        # No PIN credential type at all: the lock genuinely has no PIN
-        # support LCM can manage. Base setup rejects this with its generic
-        # "does not advertise PIN credential support" message, which is
-        # accurate here.
-        return LockCapabilities(
-            supports_user_management=False,
-            max_users=0,
-            credential_types={},
-            max_user_name_length=0,
+        # No PIN credential type at all. The driver lists none when User
+        # Credential CC is in use but its interview never read the
+        # credential capabilities, and it lists a password instead of a PIN
+        # when a User Code CC lock says its codes may contain letters. Every
+        # PIN read then fails in the driver with "out of range" (ZW0322)
+        # before reaching the lock, so say which it is here (issue #1936).
+        if _PASSWORD_TYPE_STR in caps["supported_credential_types"]:
+            raise LockCannotHoldPins(
+                f"{self.lock.entity_id}: Z-Wave JS reports this lock's codes "
+                "as passwords that may contain letters, not numeric PINs, so "
+                "Lock Code Manager has no PIN slots to manage. If the lock "
+                "only takes numeric codes, re-interview it with it awake, "
+                "then reload."
+            )
+        raise LockCannotHoldPins(
+            f"{self.lock.entity_id}: Z-Wave JS reports no PIN code support "
+            "for this lock -- the node interview is likely incomplete. "
+            "Re-interview the lock with it awake, then reload."
         )
 
     async def _async_read_credential_capabilities(self) -> dict[str, Any]:

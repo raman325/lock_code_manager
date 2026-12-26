@@ -41,6 +41,7 @@ from custom_components.lock_code_manager.model.credentials import (
 from custom_components.lock_code_manager.model.exceptions import (
     CodeRejectedError,
     DuplicateCodeError,
+    LockCannotHoldPins,
     LockCodeManagerProviderError,
     LockDisconnected,
     LockOperationFailed,
@@ -1083,30 +1084,68 @@ async def test_recover_user_code_slot_count_returns_false_without_root_endpoint(
     invoke.assert_not_called()
 
 
-async def test_async_get_capabilities_no_pin_type_returns_empty(
+def _caps_with_types(types: dict) -> dict:
+    """Return raw capabilities advertising exactly ``types``."""
+    return {
+        "supports_user_management": True,
+        "max_users": 0,
+        "supported_user_types": [],
+        "max_user_name_length": 0,
+        "supported_credential_rules": [],
+        "supported_credential_types": types,
+    }
+
+
+async def test_async_get_capabilities_no_pin_type_says_to_re_interview(
     zwave_js_lock: ZWaveJSLock,
     mock_access_control: MagicMock,
     mock_lock_helpers: dict,
 ) -> None:
     """
-    A lock that advertises no PIN credential type at all yields empty capabilities.
+    A lock the driver lists with no PIN type at all is told to re-interview.
 
-    This is the genuinely-unsupported case (distinct from zero slots): the base
-    ``async_setup_internal`` rejects it with the generic "does not advertise PIN
-    credential support", which is accurate here.
+    Regression for #1936: the driver lists no credential types for a User
+    Credential CC lock whose interview never read them, and then fails
+    every PIN read with ZW0322 before reaching the lock. The error has to
+    be one the capacity check surfaces, not one it skips like a lock that
+    is asleep.
     """
-    mock_lock_helpers["async_get_credential_capabilities"].return_value = {
-        "supports_user_management": False,
-        "max_users": 0,
-        "supported_user_types": [],
-        "max_user_name_length": 0,
-        "supported_credential_rules": [],
-        "supported_credential_types": {},
-    }
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types({})
 
-    caps = await zwave_js_lock.async_get_capabilities()
+    with pytest.raises(LockCannotHoldPins, match="Re-interview the lock"):
+        await zwave_js_lock.async_get_capabilities()
 
-    assert CredentialType.PIN not in caps.credential_types
+
+async def test_async_get_capabilities_password_only_names_the_cause(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A lock whose codes the driver types as passwords says so.
+
+    The driver lists a User Code CC lock's codes as passwords rather than
+    PINs when the lock reports it accepts letters, which leaves no PIN type
+    for Lock Code Manager. The message names that instead of guessing at
+    an incomplete interview.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(
+        {
+            "password": {
+                "num_slots": 30,
+                "min_length": 4,
+                "max_length": 10,
+                "supports_learn": False,
+            }
+        }
+    )
+
+    with pytest.raises(LockCannotHoldPins, match="passwords"):
+        await zwave_js_lock.async_get_capabilities()
 
 
 # Write primitive tests (Task 2)

@@ -58,6 +58,7 @@ from custom_components.lock_code_manager.model.credentials import (
     User,
 )
 from custom_components.lock_code_manager.model.exceptions import (
+    LockCannotHoldPins,
     LockCodeManagerError,
     LockDisconnected,
 )
@@ -1344,6 +1345,44 @@ async def test_config_flow_capacity_check_skipped_when_lock_unreachable(
         )
 
     assert result["type"] == "create_entry"
+
+
+async def test_config_flow_yaml_says_a_lock_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+):
+    """
+    A lock that answered with no usable PIN slots is refused, with its reason.
+
+    Unlike an unreachable lock, waiting will not fix it. Skipped, it would
+    only fail later as a read that "could not read the existing codes"
+    (issue #1936).
+    """
+    flow_id = await _start_yaml_config_flow(hass)
+
+    with _capacity_probe(side_effect=LockCannotHoldPins("re-interview it")):
+        result = await async_configure_flow(
+            hass,
+            flow_id,
+            {CONF_USERS: {"User 1": {CONF_ENABLED: True, CONF_PIN: "2222"}}},
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "lock_cannot_hold_pins"}
+    assert result["description_placeholders"]["reason"] == "re-interview it"
+
+
+async def test_config_flow_ui_says_a_lock_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+):
+    """The UI flow's allocation gives the same refusal, not "occupancy unknown"."""
+    flow_id = await _start_config_flow(hass)
+    await async_configure_flow(hass, flow_id, {"next_step_id": "ui"})
+
+    with _capacity_probe(side_effect=LockCannotHoldPins("re-interview it")):
+        result = await async_configure_flow(hass, flow_id, {CONF_NUM_USERS: 2})
+
+    assert result["errors"] == {"base": "lock_cannot_hold_pins"}
+    assert result["description_placeholders"]["reason"] == "re-interview it"
 
 
 async def test_config_flow_capacity_check_skipped_when_capacity_unknown(

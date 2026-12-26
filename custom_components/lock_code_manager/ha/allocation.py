@@ -20,7 +20,7 @@ from homeassistant.util.async_ import create_eager_task
 
 from ..const import MAX_SEARCHED_SLOT
 from ..model.credentials import CredentialType, pin_address
-from ..model.exceptions import LockCodeManagerError
+from ..model.exceptions import LockCannotHoldPins, LockCodeManagerError
 from ..model.occupancy import LockOccupancy, Occupancy
 from ..model.queries import slots_configured_on
 from ..providers import resolve_provider_class_for_entity
@@ -163,6 +163,16 @@ async def async_check_slot_capacity(
                 capabilities = await lock_instance.async_get_capabilities()
         except LockQuerySkipped:
             continue
+        except LockCannotHoldPins as err:
+            # The lock answered, and the answer is that it has nowhere to
+            # put a PIN: unlike a sleeping lock, waiting will not change it,
+            # and skipping it here only defers the failure to the read that
+            # follows, which can say no more than that the read failed
+            # (issue #1936).
+            raise SlotAllocationError(
+                "lock_cannot_hold_pins",
+                {"error_lock": lock_entity_id, "reason": str(err)},
+            ) from err
         except LockCodeManagerError as err:
             _LOGGER.debug(
                 "Skipping slot capacity check for %s: %s", lock_entity_id, err
@@ -447,6 +457,8 @@ async def async_allocate_for(
     try:
         await async_check_slot_capacity(hass, config_entry, locks, [num_users])
     except SlotAllocationError as err:
+        if err.translation_key != "slot_out_of_range":
+            raise
         raise SlotAllocationError(
             "too_many_users", {**err.placeholders, "num_users": str(num_users)}
         ) from err
@@ -505,6 +517,8 @@ async def async_allocate_for(
         try:
             await async_check_slot_capacity(hass, config_entry, locks, [wider])
         except SlotAllocationError as err:
+            if err.translation_key != "slot_out_of_range":
+                raise
             # Distinct from the count being too large: the count fits,
             # and the numbers needed to reach around what is already
             # there do not.
