@@ -442,14 +442,20 @@ class ZWaveJSLock(BaseLock):
         caps = await self._async_read_credential_capabilities()
         pin = caps["supported_credential_types"].get(_PIN_TYPE_STR)
 
+        # Whether the lock went unasked: a recovery query that could not
+        # reach it says nothing about its slots, only that it is asleep or
+        # out of range.
+        unasked = False
         if (
             pin is not None
             and pin["num_slots"] == 0
             and self._node_advertises_user_code_cc()
-            and await self._async_recover_user_code_slot_count()
         ):
-            caps = await self._async_read_credential_capabilities()
-            pin = caps["supported_credential_types"].get(_PIN_TYPE_STR)
+            if await self._async_recover_user_code_slot_count():
+                caps = await self._async_read_credential_capabilities()
+                pin = caps["supported_credential_types"].get(_PIN_TYPE_STR)
+            else:
+                unasked = True
 
         if pin and pin["num_slots"] > 0:
             return LockCapabilities(
@@ -474,7 +480,11 @@ class ZWaveJSLock(BaseLock):
             # capability fix (15.24.3). Surface the real remedy rather than
             # the base's misleading "does not advertise PIN credential
             # support" (issue #1298).
-            raise LockCannotHoldPins(
+            # Unasked, the plain provider error: the same message, but the
+            # capacity check skips it like any lock it could not reach,
+            # rather than refusing a lock that may only need waking.
+            error = LockCodeManagerProviderError if unasked else LockCannotHoldPins
+            raise error(
                 f"{self.lock.entity_id}: lock reports no usable PIN slots -- "
                 "the node interview is likely incomplete or the Z-Wave JS "
                 "driver is older than 15.24.3. Re-interview the lock with it "
@@ -489,8 +499,12 @@ class ZWaveJSLock(BaseLock):
         # so say which it is here (issue #1936). A lock listing only other
         # types (cards, fingerprints) really has no PINs to manage.
         types = caps["supported_credential_types"]
+        # The password and empty cases are a driver's view that a
+        # re-interview can change, so the lock may still hold PINs Lock
+        # Code Manager wrote: LockCannotHoldPins, not LockHasNoPinType,
+        # keeps a release waiting to clear them.
         if _PASSWORD_TYPE_STR in types:
-            raise LockHasNoPinType(
+            raise LockCannotHoldPins(
                 f"{self.lock.entity_id}: Z-Wave JS reports this lock's codes "
                 "as passwords that may contain letters, not numeric PINs, so "
                 "Lock Code Manager has no PIN slots to manage. If the lock "
@@ -498,7 +512,7 @@ class ZWaveJSLock(BaseLock):
                 "then reload."
             )
         if not types:
-            raise LockHasNoPinType(
+            raise LockCannotHoldPins(
                 f"{self.lock.entity_id}: Z-Wave JS reports no credential "
                 "types for this lock -- the node interview is likely "
                 "incomplete. Re-interview the lock with it awake, then reload."

@@ -52,10 +52,11 @@ class LockHasNoPinType(LockCannotHoldPins):
     """
     Raised when the lock lists no PIN credential type at all.
 
-    Narrower than its parent, which also covers a PIN type with zero slots.
-    The difference matters after setup fails: a lock with no PIN type holds
-    no codes Lock Code Manager could clear, while one whose slot count is
-    unknown may, and a release has to wait for it.
+    Narrower than its parent, which also covers a PIN type with zero slots
+    and a view a re-interview may change. The difference matters after
+    setup fails: a lock that has no PIN type holds no codes Lock Code
+    Manager could clear, while the others may, and a release has to wait
+    for them.
     """
 
 

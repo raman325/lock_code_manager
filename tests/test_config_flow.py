@@ -2504,6 +2504,31 @@ async def test_options_flow_says_an_added_lock_cannot_hold_pins(
     _assert_options_error_renders(result)
 
 
+async def test_options_flow_adds_a_lock_beside_one_that_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+) -> None:
+    """
+    The entry's own lock without PIN slots does not refuse adding another.
+
+    Lock 1 is already the entry's, and its setup failure is a repair.
+    Refusing for it here would leave the entry unable to take any lock.
+    """
+
+    async def capabilities(self: MockLCMLock):
+        if self.lock.entity_id == LOCK_1_ENTITY_ID:
+            raise LockCannotHoldPins("no PIN slots")
+        return _capabilities_with_slots(30)
+
+    with (
+        patch.object(MockLCMLock, "async_get_capabilities", capabilities),
+        _holding(3),
+    ):
+        result = await _async_add_lock_2(hass)
+
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_LOCKS] == [LOCK_1_ENTITY_ID, LOCK_2_ENTITY_ID]
+
+
 async def test_options_flow_adds_a_lock_whose_slots_are_free(
     hass: HomeAssistant, mock_lock_config_entry
 ) -> None:

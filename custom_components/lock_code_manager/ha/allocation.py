@@ -143,7 +143,11 @@ async def async_check_slot_capacity(
     A lock that cannot be queried is skipped rather than blocking the caller:
     capabilities need the lock awake, and a sleeping battery lock must not
     make the config flow unusable. The same check runs at write time, where
-    it can suspend the affected slot precisely.
+    it can suspend the affected slot precisely. A lock that answers with no
+    usable PIN slots (``LockCannotHoldPins``) is different, as waiting will
+    not change it: one being added is refused with the provider's reason,
+    while one already in the entry is skipped, its setup failure already a
+    repair.
 
     ``config_entry`` is the entry the locks are being read for, on the terms
     ``build_lock_instance`` describes.
@@ -173,7 +177,7 @@ async def async_check_slot_capacity(
             # follows, which can say no more than that the read failed
             # (issue #1936). Only for a lock being added: one already in
             # the entry has its setup failure as a repair, and refusing here
-            # would block every edit to the entry's other locks.
+            # would also refuse adding other locks to the entry.
             if lock_entity_id in already_managed:
                 _LOGGER.debug(
                     "Skipping slot capacity check for %s: %s", lock_entity_id, err
