@@ -1,5 +1,6 @@
 """Test the Z-Wave JS lock provider."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
@@ -1289,6 +1290,29 @@ async def test_failed_setup_marks_pin_unsupported_only_without_a_pin_type(
 
     assert type(error.value) is raised
     assert zwave_js_lock.pin_unsupported is pin_unsupported
+
+
+async def test_a_cancelled_capability_probe_does_not_keep_a_stale_pin_unsupported(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    Setup's deadline cancelling the probe still clears a stale flag.
+
+    Cancellation is not an ``Exception``, so only resetting the flag before
+    the probe covers it. Left True, a release would skip clearing PINs the
+    lock may hold.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].side_effect = asyncio.CancelledError
+    zwave_js_lock.pin_unsupported = True
+
+    with pytest.raises(asyncio.CancelledError):
+        await zwave_js_lock._run_provider_setup_bounded(MagicMock())
+
+    assert zwave_js_lock.pin_unsupported is False
 
 
 # Write primitive tests (Task 2)
