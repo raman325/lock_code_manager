@@ -36,6 +36,30 @@ class LockCodeManagerProviderError(LockCodeManagerError):
     """
 
 
+class LockCannotHoldPins(LockCodeManagerProviderError):
+    """
+    Raised when the lock's reported capabilities leave no PIN slot to write.
+
+    Not a failed read: the lock (or its integration) answered, and the
+    answer says Lock Code Manager has nowhere to put a PIN. Retrying will
+    not change it, so callers that skip a lock which could not be asked
+    (asleep, unreachable) must not skip this one. The message names the
+    remedy, which is on the lock's side, such as a re-interview.
+    """
+
+
+class LockHasNoPinType(LockCannotHoldPins):
+    """
+    Raised when the lock lists no PIN credential type at all.
+
+    Narrower than its parent, which also covers a PIN type with zero slots
+    and a view a re-interview may change. The difference matters after
+    setup fails: a lock that has no PIN type holds no codes Lock Code
+    Manager could clear, while the others may, and a release has to wait
+    for them.
+    """
+
+
 class CodeRejectedError(LockCodeManagerProviderError):
     """Raised when the lock will not accept a PIN on a slot."""
 

@@ -19,6 +19,7 @@
       "name_required": "Every user needs a name. The name identifies them on your locks.",
       "numbers_needed_exceed_capacity": "Placing {num_users} users would need slot numbers up to {needed}, and lock {error_lock} has {num_slots} PIN code slots -- some of them already holding codes. Set up fewer users here, or manage the rest from a separate configuration. If the lock really does have more slots than that, re-interview it -- a stale or incomplete interview makes it under-report its capacity.",
       "occupancy_unknown": "Could not read the existing codes on {locks}. Lock Code Manager will not choose slot numbers it could not check, because one of them may already hold a code. Wake the lock or check it is reachable, then try again.",
+      "lock_cannot_hold_pins": "Lock {error_lock} has no PIN code slots Lock Code Manager can use, so it cannot be managed until that changes. The lock's integration said: {reason}",
       "pin_conflict_on_lock": "Lock {error_lock} already has a user with the same PIN as one of this configuration's users. Give that user a different PIN, then add the lock again.",
       "search_limit_reached": "Placing {num_users} users would need slot numbers past {max_slot}, which is as far as Lock Code Manager looks. No lock here reported how many PIN code slots it has, so this limit is Lock Code Manager's own rather than the lock's. Set up fewer users, or re-interview the lock so it reports its capacity.",
       "slot_out_of_range": "Lock {error_lock} reports only {num_slots} PIN code slots, and this configuration already uses numbers beyond that: {out_of_range_slots}. Lock Code Manager assigns those numbers itself, so the way to free them is to remove some users, or to manage the rest from a separate configuration.",
@@ -165,6 +166,7 @@
       "existing_codes": "Lock {error_lock} already has codes in slots this configuration uses: {slots}. Adding the lock would overwrite them. Clear those slots on the lock, then add it again.",
       "lock_not_found": "These locks no longer exist in Home Assistant: {locks}. Remove them from the list, or choose the locks that replaced them.",
       "occupancy_unknown": "Could not read the existing codes on {locks}. Lock Code Manager will not add a lock it could not check, because one of this configuration's slots may already hold a code there. Wake the lock or check it is reachable, then try again.",
+      "lock_cannot_hold_pins": "Lock {error_lock} has no PIN code slots Lock Code Manager can use, so it cannot be managed until that changes. The lock's integration said: {reason}",
       "pin_conflict_on_lock": "Lock {error_lock} already has a user with the same PIN as one of this configuration's users. Give that user a different PIN, then add the lock again.",
       "slot_out_of_range": "Lock {error_lock} reports only {num_slots} PIN code slots, and this configuration already uses numbers beyond that: {out_of_range_slots}. Lock Code Manager assigns those numbers itself, so the way to free them is to remove some users, or to manage the rest from a separate configuration.",
       "slots_already_configured": "Lock {error_lock} is already managed by the configuration {entry_title}. Its users {other_users} hold the same places on the lock as this configuration's users {users}, and only one of each pair could have its PIN there. Remove those users from one of the two configurations, then try again.",
@@ -542,6 +544,9 @@
     "occupancy_unknown": {
       "message": "Could not read the existing codes on {locks}. Lock Code Manager will not choose slot numbers it cannot verify are free."
     },
+    "lock_cannot_hold_pins": {
+      "message": "Lock {error_lock} has no PIN code slots Lock Code Manager can use: {reason}"
+    },
     "search_limit_reached": {
       "message": "Placing {num_users} users would need slot numbers past {max_slot}, which is as far as Lock Code Manager searches."
     },
@@ -635,6 +640,7 @@
         "slot_out_of_range": "Lock {error_lock} reports only {num_slots} PIN code slots, and this configuration already uses numbers beyond that: {out_of_range_slots}. Lock Code Manager assigns those numbers itself, so the way to free them is to remove some users, or to manage the rest from a separate configuration.",
         "numbers_needed_exceed_capacity": "Placing {num_users} users would need slot numbers up to {needed}, and lock {error_lock} has {num_slots} PIN code slots -- some of them already holding codes. Set up fewer users here, or manage the rest from a separate configuration. If the lock really does have more slots than that, re-interview it -- a stale or incomplete interview makes it under-report its capacity.",
         "occupancy_unknown": "Could not read the existing codes on {locks}. Lock Code Manager will not choose slot numbers it could not check, because one of them may already hold a code. Wake the lock or check it is reachable, then try again.",
+        "lock_cannot_hold_pins": "Lock {error_lock} has no PIN code slots Lock Code Manager can use, so it cannot be managed until that changes. The lock's integration said: {reason}",
         "search_limit_reached": "Placing {num_users} users would need slot numbers past {max_slot}, which is as far as Lock Code Manager looks. No lock here reported how many PIN code slots it has, so this limit is Lock Code Manager's own rather than the lock's. Set up fewer users, or re-interview the lock so it reports its capacity.",
         "too_many_users": "Lock {error_lock} has {num_slots} PIN code slots, so {num_users} users will not fit. Set up fewer users here, or manage the rest from a separate configuration. If the lock really does have more slots than that, re-interview it -- a stale or incomplete interview makes it under-report its capacity.",
         "allocation_failed": "Reading the locks failed unexpectedly. Check the Home Assistant logs, then try again.",

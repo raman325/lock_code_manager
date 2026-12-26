@@ -66,8 +66,10 @@ from ..model.credentials import (
 from ..model.exceptions import (
     CodeRejectedError,
     DuplicateCodeError,
+    LockCannotHoldPins,
     LockCodeManagerProviderError,
     LockDisconnected,
+    LockHasNoPinType,
     LockOperationFailed,
     LockOperationUnsupported,
 )
@@ -157,6 +159,9 @@ def _mapped_zwave_error(
 
 
 _PIN_TYPE_STR = lock_helpers.CREDENTIAL_TYPE_MAP[UserCredentialType.PIN_CODE]
+_PASSWORD_TYPE_STR = lock_helpers.CREDENTIAL_TYPE_MAP[UserCredentialType.PASSWORD]
+# User Credential Command Class. The library has no CommandClass member for it.
+_USER_CREDENTIAL_CC_ID = 0x83
 
 # Z-Wave UserCredentialType -> domain CredentialType. The domain vocabulary
 # is intentionally narrower than the Z-Wave one: types with no domain
@@ -208,6 +213,9 @@ class ZWaveJSLock(BaseLock):
     # is still verifying the write -- and a masking version 1 lock's
     # read-back of the OLD code passes that verification.
     _uc_write_slot: int | None = field(init=False, default=None)
+    # The credential type the driver files this lock's PINs under, once
+    # known; see ``_async_pin_type``. None until the first lookup.
+    _pin_type: UserCredentialType | None = field(init=False, default=None)
     _uc_write_refused: bool = field(init=False, default=False)
 
     @property
@@ -289,6 +297,46 @@ class ZWaveJSLock(BaseLock):
             return SlotCredential.unreadable()
         return SlotCredential.known(code)
 
+    def _user_code_alias(self, types: Collection[str]) -> bool:
+        """
+        Return whether the driver lists this lock's codes as passwords only.
+
+        For a lock it drives through User Code Command Class, Z-Wave JS lists
+        exactly one credential type over the same slots: PIN when the lock
+        says its codes are digits only, password when it says they may hold
+        other characters too. Either way they are the slots Lock Code Manager
+        writes PINs to, and a numeric PIN is a valid password, so such a lock
+        is managed through the password type (issue #1936). A lock with User
+        Credential Command Class lists its credential types for real, and a
+        password there is not a PIN.
+        """
+        return (
+            _PIN_TYPE_STR not in types
+            and _PASSWORD_TYPE_STR in types
+            and self._node_advertises_user_code_cc()
+            and not any(
+                cc.id == _USER_CREDENTIAL_CC_ID for cc in self.node.command_classes
+            )
+        )
+
+    async def _async_pin_type(self) -> UserCredentialType:
+        """
+        Return the credential type this lock's PINs are filed under.
+
+        PIN, unless the lock is driven through User Code Command Class and
+        the driver lists its codes as passwords (``_user_code_alias``). Read
+        from the driver's cached capabilities once per instance: it can only
+        change with a re-interview, which reloads the entry.
+        """
+        if self._pin_type is None:
+            caps = await self._async_read_credential_capabilities()
+            self._pin_type = (
+                UserCredentialType.PASSWORD
+                if self._user_code_alias(caps["supported_credential_types"])
+                else UserCredentialType.PIN_CODE
+            )
+        return self._pin_type
+
     async def _async_read_access_control(
         self,
     ) -> tuple[list[UserData], list[CredentialData]]:
@@ -328,6 +376,7 @@ class ZWaveJSLock(BaseLock):
         unified API models each User Code CC slot as an implicit user
         carrying its single PIN credential.
         """
+        pin_type = await self._async_pin_type()
         users, credentials = await self._async_read_access_control()
         users_by_id: dict[int, User] = {
             user.user_id: User(
@@ -338,7 +387,11 @@ class ZWaveJSLock(BaseLock):
             for user in users
         }
         for cred in credentials:
-            domain_type = _ZWAVE_TO_DOMAIN_CREDENTIAL_TYPE.get(cred.type)
+            domain_type = (
+                CredentialType.PIN
+                if cred.type is pin_type
+                else _ZWAVE_TO_DOMAIN_CREDENTIAL_TYPE.get(cred.type)
+            )
             owner = users_by_id.get(cred.user_id)
             if domain_type is None or owner is None:
                 continue
@@ -350,7 +403,7 @@ class ZWaveJSLock(BaseLock):
             # revealing a value the integration would not act on anyway.
             state = (
                 self._pin_state(cred.data)
-                if cred.type is UserCredentialType.PIN_CODE
+                if cred.type is pin_type
                 else SlotCredential.unreadable()
             )
             owner.credentials.append(
@@ -437,16 +490,28 @@ class ZWaveJSLock(BaseLock):
         still degenerate do we raise an actionable error (issue #1298).
         """
         caps = await self._async_read_credential_capabilities()
-        pin = caps["supported_credential_types"].get(_PIN_TYPE_STR)
+        alias = self._user_code_alias(caps["supported_credential_types"])
+        self._pin_type = (
+            UserCredentialType.PASSWORD if alias else UserCredentialType.PIN_CODE
+        )
+        pin_key = _PASSWORD_TYPE_STR if alias else _PIN_TYPE_STR
+        pin = caps["supported_credential_types"].get(pin_key)
 
+        # Whether the recovery query failed. It may succeed once the lock is
+        # awake, so its failure is no answer about the lock's slots. A lock
+        # with no User Code Command Class gets no query: only a re-interview
+        # changes what it reports, so waiting will not help it.
+        unasked = False
         if (
             pin is not None
             and pin["num_slots"] == 0
             and self._node_advertises_user_code_cc()
-            and await self._async_recover_user_code_slot_count()
         ):
-            caps = await self._async_read_credential_capabilities()
-            pin = caps["supported_credential_types"].get(_PIN_TYPE_STR)
+            if await self._async_recover_user_code_slot_count():
+                caps = await self._async_read_credential_capabilities()
+                pin = caps["supported_credential_types"].get(pin_key)
+            else:
+                unasked = True
 
         if pin and pin["num_slots"] > 0:
             return LockCapabilities(
@@ -471,22 +536,37 @@ class ZWaveJSLock(BaseLock):
             # capability fix (15.24.3). Surface the real remedy rather than
             # the base's misleading "does not advertise PIN credential
             # support" (issue #1298).
-            raise LockCodeManagerProviderError(
+            # Unasked, the plain provider error: the same message, but the
+            # capacity check skips it like any lock it could not reach,
+            # rather than refusing a lock that may only need waking.
+            error = LockCodeManagerProviderError if unasked else LockCannotHoldPins
+            raise error(
                 f"{self.lock.entity_id}: lock reports no usable PIN slots -- "
                 "the node interview is likely incomplete or the Z-Wave JS "
                 "driver is older than 15.24.3. Re-interview the lock with it "
                 "awake and update Z-Wave JS, then reload."
             )
 
-        # No PIN credential type at all: the lock genuinely has no PIN
-        # support LCM can manage. Base setup rejects this with its generic
-        # "does not advertise PIN credential support" message, which is
-        # accurate here.
-        return LockCapabilities(
-            supports_user_management=False,
-            max_users=0,
-            credential_types={},
-            max_user_name_length=0,
+        # No PIN credential type at all. The driver lists no types for a
+        # User Credential Command Class lock whose interview never read
+        # them, so every PIN read fails in the driver with "out of range"
+        # (ZW0322) before reaching the lock: say so (issue #1936). That
+        # view a re-interview may change, and the lock may hold PINs, so it
+        # is LockCannotHoldPins. A lock listing only other types (cards,
+        # fingerprints, or passwords alongside User Credential Command
+        # Class) really has no PINs to manage. A User Code Command Class
+        # lock whose codes are listed as passwords never gets here: they
+        # are its PINs (``_user_code_alias``).
+        types = caps["supported_credential_types"]
+        if not types:
+            raise LockCannotHoldPins(
+                f"{self.lock.entity_id}: Z-Wave JS reports no credential "
+                "types for this lock -- the node interview is likely "
+                "incomplete. Re-interview the lock with it awake, then reload."
+            )
+        raise LockHasNoPinType(
+            f"{self.lock.entity_id}: lock does not advertise PIN credential "
+            f"support (Z-Wave JS lists only: {', '.join(sorted(types))})"
         )
 
     async def _async_read_credential_capabilities(self) -> dict[str, Any]:
@@ -704,12 +784,10 @@ class ZWaveJSLock(BaseLock):
                 slot,
             )
             return
+        pin_type = await self._async_pin_type()
         users, credentials = await self._async_read_access_control()
         held = [cred for cred in credentials if cred.user_id == user_id]
-        lcm_pin = any(
-            cred.type is UserCredentialType.PIN_CODE and cred.slot == slot
-            for cred in held
-        )
+        lcm_pin = any(cred.type is pin_type and cred.slot == slot for cred in held)
         if len(held) == int(lcm_pin):
             await self.async_delete_user(user_id)
             return
@@ -792,6 +870,7 @@ class ZWaveJSLock(BaseLock):
         a User Code lock refuses by notification alone (see
         ``_uc_write_slot``), whatever the driver answered.
         """
+        pin_type = await self._async_pin_type()
         self._uc_write_refused = False
         if self._node_advertises_user_code_cc():
             self._uc_write_slot = credential.slot
@@ -800,7 +879,7 @@ class ZWaveJSLock(BaseLock):
                 await lock_helpers.async_set_credential(
                     self.node,
                     user_id,
-                    UserCredentialType.PIN_CODE,
+                    pin_type,
                     pin,
                     credential_slot=credential.slot,
                 )
@@ -866,10 +945,11 @@ class ZWaveJSLock(BaseLock):
 
         The clear goes through HA's ``lock_helpers.async_delete_credential``.
         """
+        pin_type = await self._async_pin_type()
         try:
             with _timed(self.lock.entity_id, ref.slot, "clear"):
                 await lock_helpers.async_delete_credential(
-                    self.node, ref.user_id, UserCredentialType.PIN_CODE, ref.slot
+                    self.node, ref.user_id, pin_type, ref.slot
                 )
         except BaseZwaveJSServerError as err:
             raise _mapped_zwave_error(
@@ -956,7 +1036,7 @@ class ZWaveJSLock(BaseLock):
         as unreadable until the next set/clear or hard refresh.
         """
         args = event["args"]  # CredentialChangedArgs (pre-parsed by the library)
-        if args.credential_type != UserCredentialType.PIN_CODE:
+        if args.credential_type != (self._pin_type or UserCredentialType.PIN_CODE):
             return
         # Route through _confirm_slot: a credential event confirms a pending
         # optimistic write (keeping the believed value even when the lock
@@ -967,7 +1047,7 @@ class ZWaveJSLock(BaseLock):
     def _on_credential_deleted(self, event: dict[str, Any]) -> None:
         """Handle credential deleted events from the node."""
         args = event["args"]  # CredentialDeletedArgs (pre-parsed by the library)
-        if args.credential_type != UserCredentialType.PIN_CODE:
+        if args.credential_type != (self._pin_type or UserCredentialType.PIN_CODE):
             return
         self._confirm_slot(args.credential_slot, SlotCredential.empty())
 
@@ -1308,10 +1388,9 @@ class ZWaveJSLock(BaseLock):
                 await self.node.access_control.get_users()
                 await self.node.access_control.get_all_credentials()
             else:
+                pin_type = await self._async_pin_type()
                 for slot in slots:
-                    await self.node.access_control.get_credential(
-                        UserCredentialType.PIN_CODE, slot
-                    )
+                    await self.node.access_control.get_credential(pin_type, slot)
         except BaseZwaveJSServerError as err:
             raise _mapped_zwave_error(err, "hard refresh failed") from err
         except HomeAssistantError as err:

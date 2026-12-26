@@ -58,6 +58,7 @@ from custom_components.lock_code_manager.model.credentials import (
     User,
 )
 from custom_components.lock_code_manager.model.exceptions import (
+    LockCannotHoldPins,
     LockCodeManagerError,
     LockDisconnected,
 )
@@ -1346,6 +1347,44 @@ async def test_config_flow_capacity_check_skipped_when_lock_unreachable(
     assert result["type"] == "create_entry"
 
 
+async def test_config_flow_yaml_says_a_lock_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+):
+    """
+    A lock that answered with no usable PIN slots is refused, with its reason.
+
+    Unlike an unreachable lock, waiting will not fix it. Skipped, it would
+    only fail later as a read that "could not read the existing codes"
+    (issue #1936).
+    """
+    flow_id = await _start_yaml_config_flow(hass)
+
+    with _capacity_probe(side_effect=LockCannotHoldPins("re-interview it")):
+        result = await async_configure_flow(
+            hass,
+            flow_id,
+            {CONF_USERS: {"User 1": {CONF_ENABLED: True, CONF_PIN: "2222"}}},
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "lock_cannot_hold_pins"}
+    assert result["description_placeholders"]["reason"] == "re-interview it"
+
+
+async def test_config_flow_ui_says_a_lock_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+):
+    """The UI flow's allocation gives the same refusal, not "occupancy unknown"."""
+    flow_id = await _start_config_flow(hass)
+    await async_configure_flow(hass, flow_id, {"next_step_id": "ui"})
+
+    with _capacity_probe(side_effect=LockCannotHoldPins("re-interview it")):
+        result = await async_configure_flow(hass, flow_id, {CONF_NUM_USERS: 2})
+
+    assert result["errors"] == {"base": "lock_cannot_hold_pins"}
+    assert result["description_placeholders"]["reason"] == "re-interview it"
+
+
 async def test_config_flow_capacity_check_skipped_when_capacity_unknown(
     hass: HomeAssistant, mock_lock_config_entry
 ):
@@ -2444,6 +2483,50 @@ async def test_options_flow_refuses_a_lock_holding_codes_in_the_entrys_slots(
         "slots": "2",
     }
     _assert_options_error_renders(result)
+
+
+async def test_options_flow_says_an_added_lock_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+) -> None:
+    """
+    A lock being added with no usable PIN slots is refused, with its reason.
+
+    Lock 1 gives the same answer and is not named: it is already the
+    entry's, its setup failure is a repair, and refusing for it would block
+    every edit to the entry.
+    """
+    with _capacity_probe(side_effect=LockCannotHoldPins("lock.x: re-interview it")):
+        result = await _async_add_lock_2(hass)
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "lock_cannot_hold_pins"}
+    assert result["description_placeholders"]["error_lock"] == LOCK_2_ENTITY_ID
+    _assert_options_error_renders(result)
+
+
+async def test_options_flow_adds_a_lock_beside_one_that_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+) -> None:
+    """
+    The entry's own lock without PIN slots does not refuse adding another.
+
+    Lock 1 is already the entry's, and its setup failure is a repair.
+    Refusing for it here would leave the entry unable to take any lock.
+    """
+
+    async def capabilities(self: MockLCMLock):
+        if self.lock.entity_id == LOCK_1_ENTITY_ID:
+            raise LockCannotHoldPins("no PIN slots")
+        return _capabilities_with_slots(30)
+
+    with (
+        patch.object(MockLCMLock, "async_get_capabilities", capabilities),
+        _holding(3),
+    ):
+        result = await _async_add_lock_2(hass)
+
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_LOCKS] == [LOCK_1_ENTITY_ID, LOCK_2_ENTITY_ID]
 
 
 async def test_options_flow_adds_a_lock_whose_slots_are_free(

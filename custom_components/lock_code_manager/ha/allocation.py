@@ -20,9 +20,9 @@ from homeassistant.util.async_ import create_eager_task
 
 from ..const import MAX_SEARCHED_SLOT
 from ..model.credentials import CredentialType, pin_address
-from ..model.exceptions import LockCodeManagerError
+from ..model.exceptions import LockCannotHoldPins, LockCodeManagerError
 from ..model.occupancy import LockOccupancy, Occupancy
-from ..model.queries import slots_configured_on
+from ..model.queries import get_entry_config, slots_configured_on
 from ..providers import resolve_provider_class_for_entity
 from ..providers._base import BaseLock
 from ..providers._util import foreign_slots
@@ -143,7 +143,11 @@ async def async_check_slot_capacity(
     A lock that cannot be queried is skipped rather than blocking the caller:
     capabilities need the lock awake, and a sleeping battery lock must not
     make the config flow unusable. The same check runs at write time, where
-    it can suspend the affected slot precisely.
+    it can suspend the affected slot precisely. A lock that answers with no
+    usable PIN slots (``LockCannotHoldPins``) is different, as waiting will
+    not change it: one being added is refused with the provider's reason,
+    while one already in the entry is skipped, its setup failure already a
+    repair.
 
     ``config_entry`` is the entry the locks are being read for, on the terms
     ``build_lock_instance`` describes.
@@ -151,6 +155,9 @@ async def async_check_slot_capacity(
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     slots = sorted({int(slot) for slot in slots_list})
+    already_managed = (
+        frozenset(get_entry_config(config_entry).locks) if config_entry else frozenset()
+    )
     for lock_entity_id in locks:
         try:
             async with borrowed_lock_instance(
@@ -163,6 +170,26 @@ async def async_check_slot_capacity(
                 capabilities = await lock_instance.async_get_capabilities()
         except LockQuerySkipped:
             continue
+        except LockCannotHoldPins as err:
+            # The lock answered, and the answer is that it has nowhere to
+            # put a PIN: unlike a sleeping lock, waiting will not change it,
+            # and skipping it here only defers the failure to the read that
+            # follows, which can say no more than that the read failed
+            # (issue #1936). Only for a lock being added: one already in
+            # the entry has its setup failure as a repair, and refusing here
+            # would also refuse adding other locks to the entry.
+            if lock_entity_id in already_managed:
+                _LOGGER.debug(
+                    "Skipping slot capacity check for %s: %s", lock_entity_id, err
+                )
+                continue
+            raise SlotAllocationError(
+                "lock_cannot_hold_pins",
+                {
+                    "error_lock": lock_entity_id,
+                    "reason": str(err).removeprefix(f"{lock_entity_id}: "),
+                },
+            ) from err
         except LockCodeManagerError as err:
             _LOGGER.debug(
                 "Skipping slot capacity check for %s: %s", lock_entity_id, err
@@ -447,6 +474,8 @@ async def async_allocate_for(
     try:
         await async_check_slot_capacity(hass, config_entry, locks, [num_users])
     except SlotAllocationError as err:
+        if err.translation_key != "slot_out_of_range":
+            raise
         raise SlotAllocationError(
             "too_many_users", {**err.placeholders, "num_users": str(num_users)}
         ) from err
@@ -505,6 +534,8 @@ async def async_allocate_for(
         try:
             await async_check_slot_capacity(hass, config_entry, locks, [wider])
         except SlotAllocationError as err:
+            if err.translation_key != "slot_out_of_range":
+                raise
             # Distinct from the count being too large: the count fits,
             # and the numbers needed to reach around what is already
             # there do not.

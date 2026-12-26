@@ -1,5 +1,6 @@
 """Test the Z-Wave JS lock provider."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
@@ -41,12 +42,17 @@ from custom_components.lock_code_manager.model.credentials import (
 from custom_components.lock_code_manager.model.exceptions import (
     CodeRejectedError,
     DuplicateCodeError,
+    LockCannotHoldPins,
     LockCodeManagerProviderError,
     LockDisconnected,
+    LockHasNoPinType,
     LockOperationFailed,
     LockOperationUnsupported,
 )
-from custom_components.lock_code_manager.providers.zwave_js import ZWaveJSLock
+from custom_components.lock_code_manager.providers.zwave_js import (
+    _PIN_TYPE_STR,
+    ZWaveJSLock,
+)
 from tests.providers.helpers import ProviderNativeTransportContractTests
 
 from ...common import user_subentries
@@ -1053,10 +1059,38 @@ async def test_async_get_capabilities_zero_slots_recovery_query_failure_still_ra
     ].return_value = _user_code_caps(num_slots=0)
     invoke = AsyncMock(side_effect=FailedZWaveCommand("cmd", 1, "node asleep"))
     with patch.object(zwave_js_lock.node.endpoints[0], "async_invoke_cc_api", invoke):
-        with pytest.raises(LockCodeManagerProviderError, match="no usable PIN slots"):
+        with pytest.raises(
+            LockCodeManagerProviderError, match="no usable PIN slots"
+        ) as raised:
             await zwave_js_lock.async_get_capabilities()
 
+    # The lock went unasked, so it may only need waking: the capacity check
+    # must skip it, not refuse it as unable to hold PINs.
+    assert not isinstance(raised.value, LockCannotHoldPins)
+
     assert mock_lock_helpers["async_get_credential_capabilities"].await_count == 1
+
+
+async def test_async_get_capabilities_zero_slots_after_an_answer_cannot_hold_pins(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    Zero slots after the lock answered the recovery query is final.
+
+    The lock was reached and still reports no slots, so waiting will not
+    change it, and the capacity check refuses it with this message.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _user_code_caps(num_slots=0)
+    invoke = AsyncMock()
+    with patch.object(zwave_js_lock.node.endpoints[0], "async_invoke_cc_api", invoke):
+        with pytest.raises(LockCannotHoldPins, match="no usable PIN slots"):
+            await zwave_js_lock.async_get_capabilities()
+
+    invoke.assert_awaited_once()
 
 
 async def test_recover_user_code_slot_count_returns_false_without_root_endpoint(
@@ -1083,30 +1117,264 @@ async def test_recover_user_code_slot_count_returns_false_without_root_endpoint(
     invoke.assert_not_called()
 
 
-async def test_async_get_capabilities_no_pin_type_returns_empty(
+def _caps_with_types(types: dict) -> dict:
+    """Return raw capabilities advertising exactly ``types``."""
+    return {
+        "supports_user_management": True,
+        "max_users": 0,
+        "supported_user_types": [],
+        "max_user_name_length": 0,
+        "supported_credential_rules": [],
+        "supported_credential_types": types,
+    }
+
+
+async def test_async_get_capabilities_no_pin_type_says_to_re_interview(
     zwave_js_lock: ZWaveJSLock,
     mock_access_control: MagicMock,
     mock_lock_helpers: dict,
 ) -> None:
     """
-    A lock that advertises no PIN credential type at all yields empty capabilities.
+    A lock the driver lists with no PIN type at all is told to re-interview.
 
-    This is the genuinely-unsupported case (distinct from zero slots): the base
-    ``async_setup_internal`` rejects it with the generic "does not advertise PIN
-    credential support", which is accurate here.
+    Regression for #1936: the driver lists no credential types for a User
+    Credential CC lock whose interview never read them, and then fails
+    every PIN read with ZW0322 before reaching the lock. The error has to
+    be one the capacity check surfaces, not one it skips like a lock that
+    is asleep.
     """
-    mock_lock_helpers["async_get_credential_capabilities"].return_value = {
-        "supports_user_management": False,
-        "max_users": 0,
-        "supported_user_types": [],
-        "max_user_name_length": 0,
-        "supported_credential_rules": [],
-        "supported_credential_types": {},
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types({})
+
+    with pytest.raises(LockCannotHoldPins, match="Re-interview the lock") as raised:
+        await zwave_js_lock.async_get_capabilities()
+
+    # A re-interview may show PINs it already holds, so a release still waits.
+    assert not isinstance(raised.value, LockHasNoPinType)
+
+
+_PASSWORD_ONLY = {
+    lock_helpers.CREDENTIAL_TYPE_MAP[UserCredentialType.PASSWORD]: {
+        "num_slots": 250,
+        "min_length": 4,
+        "max_length": 10,
+        "supports_learn": False,
     }
+}
+
+
+async def test_a_user_code_lock_listed_as_passwords_is_managed_as_pins(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    Regression for #1936: a User Code lock's password slots are its PIN slots.
+
+    The driver lists a User Code Command Class lock's one credential type as
+    password when the lock reports letters among its characters. Those are
+    the slots a PIN goes in, so they are reported as PIN capacity and every
+    read and write uses the password type.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(_PASSWORD_ONLY)
 
     caps = await zwave_js_lock.async_get_capabilities()
 
-    assert CredentialType.PIN not in caps.credential_types
+    assert caps.bounded_slot_count(CredentialType.PIN) == 250
+    assert zwave_js_lock._pin_type is UserCredentialType.PASSWORD
+
+
+async def test_a_fresh_provider_reads_a_password_lock_as_pins(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A provider that never asked for capabilities still files PINs right.
+
+    Allocation reads a lock through a provider it builds for the read, so
+    the type is looked up on first use, not only at setup.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(_PASSWORD_ONLY)
+    mock_access_control.get_users_cached.return_value = [
+        UserData(
+            user_id=3,
+            active=True,
+            user_type=UserCredentialUserType.GENERAL,
+            user_name=None,
+        )
+    ]
+    mock_access_control.get_all_credentials_cached.return_value = [
+        CredentialData(user_id=3, type=UserCredentialType.PASSWORD, slot=3, data="4321")
+    ]
+
+    await zwave_js_lock.async_hard_refresh_codes([3])
+    users = await zwave_js_lock.async_get_users()
+
+    mock_access_control.get_credential.assert_awaited_once_with(
+        UserCredentialType.PASSWORD, 3
+    )
+    [credential] = users[0].credentials
+    assert credential.type is CredentialType.PIN
+    assert credential.state == SlotCredential.known("4321")
+
+
+async def test_passwords_on_a_user_credential_lock_are_not_pins(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A lock with User Credential Command Class lists passwords for real.
+
+    There a password is its own credential type, not the driver's label for
+    PIN slots, so a lock listing only passwords has no PINs to manage.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(_PASSWORD_ONLY)
+    user_credential = MagicMock(id=0x83)
+    with patch.object(
+        type(zwave_js_lock.node),
+        "command_classes",
+        new_callable=PropertyMock,
+        return_value=[*zwave_js_lock.node.command_classes, user_credential],
+    ):
+        with pytest.raises(LockHasNoPinType, match="password"):
+            await zwave_js_lock.async_get_capabilities()
+
+
+async def test_async_get_capabilities_other_types_only_is_not_told_to_re_interview(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A lock with cards but no PINs is told so, not sent to re-interview.
+
+    Listing other credential types means the interview read them: nothing
+    is missing, the lock just has no PIN to manage.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(
+        {
+            "rfid_code": {
+                "num_slots": 30,
+                "min_length": 4,
+                "max_length": 10,
+                "supports_learn": False,
+            }
+        }
+    )
+
+    with pytest.raises(LockHasNoPinType) as raised:
+        await zwave_js_lock.async_get_capabilities()
+
+    assert "does not advertise PIN credential support" in str(raised.value)
+    assert "rfid_code" in str(raised.value)
+    assert "re-interview" not in str(raised.value).lower()
+
+
+_ZERO_PIN = {
+    _PIN_TYPE_STR: {
+        "num_slots": 0,
+        "min_length": 4,
+        "max_length": 10,
+        "supports_learn": False,
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("types", "recovered", "raised", "pin_unsupported"),
+    [
+        # Only other credential types: no PINs on the lock, nothing to clear.
+        (
+            {
+                "rfid_code": {
+                    "num_slots": 30,
+                    "min_length": 4,
+                    "max_length": 10,
+                    "supports_learn": False,
+                }
+            },
+            True,
+            LockHasNoPinType,
+            True,
+        ),
+        # No types listed: the interview is incomplete, it may hold codes.
+        ({}, True, LockCannotHoldPins, False),
+        # Zero PIN slots after the lock answered: it may hold codes.
+        (_ZERO_PIN, True, LockCannotHoldPins, False),
+        # Zero PIN slots and the lock unreached: it may hold codes.
+        (_ZERO_PIN, False, LockCodeManagerProviderError, False),
+    ],
+)
+async def test_failed_setup_marks_pin_unsupported_only_without_a_pin_type(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+    types: dict,
+    recovered: bool,
+    raised: type[Exception],
+    pin_unsupported: bool,
+) -> None:
+    """
+    Setup sets ``pin_unsupported`` only for a lock that has no PIN type.
+
+    The provider raises for a lock without PINs instead of returning empty
+    capabilities, so the base flag is set from the error. Left False there,
+    removing a slot would wait on a clear that can never be sent. Set for a
+    lock whose view a re-interview may change, it would skip clearing PINs
+    the lock may still hold. It starts True to show a stale flag from an
+    earlier probe is replaced, not kept.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(types)
+    zwave_js_lock.pin_unsupported = True
+
+    with (
+        patch.object(
+            zwave_js_lock,
+            "_async_recover_user_code_slot_count",
+            AsyncMock(return_value=recovered),
+        ),
+        pytest.raises(LockCodeManagerProviderError) as error,
+    ):
+        await zwave_js_lock._run_provider_setup_bounded(MagicMock())
+
+    assert type(error.value) is raised
+    assert zwave_js_lock.pin_unsupported is pin_unsupported
+
+
+async def test_a_cancelled_capability_probe_does_not_keep_a_stale_pin_unsupported(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    Setup's deadline cancelling the probe still clears a stale flag.
+
+    Cancellation is not an ``Exception``, so only resetting the flag before
+    the probe covers it. Left True, a release would skip clearing PINs the
+    lock may hold.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].side_effect = asyncio.CancelledError
+    zwave_js_lock.pin_unsupported = True
+
+    with pytest.raises(asyncio.CancelledError):
+        await zwave_js_lock._run_provider_setup_bounded(MagicMock())
+
+    assert zwave_js_lock.pin_unsupported is False
 
 
 # Write primitive tests (Task 2)

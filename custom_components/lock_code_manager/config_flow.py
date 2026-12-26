@@ -411,6 +411,8 @@ async def _async_validate_users_yaml(
     try:
         await async_check_slot_capacity(hass, config_entry, locks, [wanted])
     except SlotAllocationError as err:
+        if err.translation_key != "slot_out_of_range":
+            return None, {"base": err.translation_key}, err.placeholders
         return (
             None,
             {"base": "too_many_users"},

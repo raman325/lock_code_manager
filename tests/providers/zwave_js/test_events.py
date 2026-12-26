@@ -480,6 +480,49 @@ async def test_credential_deleted_non_pin_ignored(
     zwave_js_lock.unsubscribe_push_updates()
 
 
+async def test_credential_events_follow_a_lock_filed_as_passwords(
+    hass: HomeAssistant,
+    zwave_js_lock: ZWaveJSLock,
+    lock_schlage_be469: Node,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    On a lock whose PINs the driver lists as passwords, password events count.
+
+    Its codes are filed under the password type (#1936), so a password event
+    is a change to a PIN slot, and a PIN event is not one of its slots.
+    """
+    mock_coordinator = MagicMock()
+    mock_coordinator.data = {pin_address(4): SlotCredential.unreadable()}
+    zwave_js_lock.coordinator = mock_coordinator
+    zwave_js_lock._pin_type = UserCredentialType.PASSWORD
+
+    zwave_js_lock.subscribe_push_updates()
+
+    lock_schlage_be469.receive_event(
+        make_credential_deleted_event(
+            lock_schlage_be469.node_id,
+            credential_slot=4,
+            credential_type=UserCredentialType.PASSWORD,
+        )
+    )
+    lock_schlage_be469.receive_event(
+        make_credential_deleted_event(
+            lock_schlage_be469.node_id,
+            credential_slot=5,
+            credential_type=UserCredentialType.PIN_CODE,
+        )
+    )
+    await hass.async_block_till_done()
+
+    mock_coordinator.observe_push.assert_called_once_with(
+        pin_address(4), SlotCredential.empty()
+    )
+
+    zwave_js_lock.unsubscribe_push_updates()
+
+
 # ---------------------------------------------------------------------------
 # User Code CC report shim tests (delete with the shim; grep _uc_)
 # ---------------------------------------------------------------------------
