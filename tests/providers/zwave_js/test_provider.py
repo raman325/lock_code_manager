@@ -44,10 +44,14 @@ from custom_components.lock_code_manager.model.exceptions import (
     LockCannotHoldPins,
     LockCodeManagerProviderError,
     LockDisconnected,
+    LockHasNoPinType,
     LockOperationFailed,
     LockOperationUnsupported,
 )
-from custom_components.lock_code_manager.providers.zwave_js import ZWaveJSLock
+from custom_components.lock_code_manager.providers.zwave_js import (
+    _PIN_TYPE_STR,
+    ZWaveJSLock,
+)
 from tests.providers.helpers import ProviderNativeTransportContractTests
 
 from ...common import user_subentries
@@ -1114,7 +1118,7 @@ async def test_async_get_capabilities_no_pin_type_says_to_re_interview(
         "async_get_credential_capabilities"
     ].return_value = _caps_with_types({})
 
-    with pytest.raises(LockCannotHoldPins, match="Re-interview the lock"):
+    with pytest.raises(LockHasNoPinType, match="Re-interview the lock"):
         await zwave_js_lock.async_get_capabilities()
 
 
@@ -1144,8 +1148,91 @@ async def test_async_get_capabilities_password_only_names_the_cause(
         }
     )
 
-    with pytest.raises(LockCannotHoldPins, match="passwords"):
+    with pytest.raises(LockHasNoPinType, match="passwords"):
         await zwave_js_lock.async_get_capabilities()
+
+
+async def test_async_get_capabilities_other_types_only_is_not_told_to_re_interview(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+) -> None:
+    """
+    A lock with cards but no PINs is told so, not sent to re-interview.
+
+    Listing other credential types means the interview read them: nothing
+    is missing, the lock just has no PIN to manage.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(
+        {
+            "rfid_code": {
+                "num_slots": 30,
+                "min_length": 4,
+                "max_length": 10,
+                "supports_learn": False,
+            }
+        }
+    )
+
+    with pytest.raises(LockHasNoPinType) as raised:
+        await zwave_js_lock.async_get_capabilities()
+
+    assert "does not advertise PIN credential support" in str(raised.value)
+    assert "rfid_code" in str(raised.value)
+    assert "re-interview" not in str(raised.value).lower()
+
+
+@pytest.mark.parametrize(
+    ("types", "pin_unsupported"),
+    [
+        # No PIN type: the lock holds no codes, so a release need not wait.
+        ({}, True),
+        # A PIN type whose count is unknown: it may hold codes.
+        (
+            {
+                _PIN_TYPE_STR: {
+                    "num_slots": 0,
+                    "min_length": 4,
+                    "max_length": 10,
+                    "supports_learn": False,
+                }
+            },
+            False,
+        ),
+    ],
+)
+async def test_failed_setup_marks_pin_unsupported_only_without_a_pin_type(
+    zwave_js_lock: ZWaveJSLock,
+    mock_access_control: MagicMock,
+    mock_lock_helpers: dict,
+    types: dict,
+    pin_unsupported: bool,
+) -> None:
+    """
+    Setup's capability check sets ``pin_unsupported`` as it did before #1936.
+
+    The provider now raises for a lock with no PIN type instead of
+    returning empty capabilities, so the base flag has to be set from the
+    error. Left False, removing a slot would wait on a clear that can never
+    be sent to a lock with no PINs.
+    """
+    mock_lock_helpers[
+        "async_get_credential_capabilities"
+    ].return_value = _caps_with_types(types)
+    # The 0-slot case's recovery query fails, as it does for a lock asleep.
+    with (
+        patch.object(
+            zwave_js_lock,
+            "_async_recover_user_code_slot_count",
+            AsyncMock(return_value=False),
+        ),
+        pytest.raises(LockCannotHoldPins),
+    ):
+        await zwave_js_lock._run_provider_setup_bounded(MagicMock())
+
+    assert zwave_js_lock.pin_unsupported is pin_unsupported
 
 
 # Write primitive tests (Task 2)

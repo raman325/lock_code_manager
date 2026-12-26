@@ -22,7 +22,7 @@ from ..const import MAX_SEARCHED_SLOT
 from ..model.credentials import CredentialType, pin_address
 from ..model.exceptions import LockCannotHoldPins, LockCodeManagerError
 from ..model.occupancy import LockOccupancy, Occupancy
-from ..model.queries import slots_configured_on
+from ..model.queries import get_entry_config, slots_configured_on
 from ..providers import resolve_provider_class_for_entity
 from ..providers._base import BaseLock
 from ..providers._util import foreign_slots
@@ -151,6 +151,9 @@ async def async_check_slot_capacity(
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     slots = sorted({int(slot) for slot in slots_list})
+    already_managed = (
+        frozenset(get_entry_config(config_entry).locks) if config_entry else frozenset()
+    )
     for lock_entity_id in locks:
         try:
             async with borrowed_lock_instance(
@@ -168,10 +171,20 @@ async def async_check_slot_capacity(
             # put a PIN: unlike a sleeping lock, waiting will not change it,
             # and skipping it here only defers the failure to the read that
             # follows, which can say no more than that the read failed
-            # (issue #1936).
+            # (issue #1936). Only for a lock being added: one already in
+            # the entry has its setup failure as a repair, and refusing here
+            # would block every edit to the entry's other locks.
+            if lock_entity_id in already_managed:
+                _LOGGER.debug(
+                    "Skipping slot capacity check for %s: %s", lock_entity_id, err
+                )
+                continue
             raise SlotAllocationError(
                 "lock_cannot_hold_pins",
-                {"error_lock": lock_entity_id, "reason": str(err)},
+                {
+                    "error_lock": lock_entity_id,
+                    "reason": str(err).removeprefix(f"{lock_entity_id}: "),
+                },
             ) from err
         except LockCodeManagerError as err:
             _LOGGER.debug(

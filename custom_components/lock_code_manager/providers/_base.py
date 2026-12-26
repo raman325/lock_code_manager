@@ -50,6 +50,7 @@ from ..model.exceptions import (
     LockCodeManagerError,
     LockCodeManagerProviderError,
     LockDisconnected,
+    LockHasNoPinType,
     LockOperationError,
     LockOperationFailed,
     LockOperationUnsupported,
@@ -828,14 +829,20 @@ class BaseLock:
             # provider's own -- `MatterLock.async_get_capabilities` awaits
             # `get_lock_info` bare. A probe is a read, so cancelling it is
             # safe.
-            caps = await self._get_cached_capabilities()
+            try:
+                caps = await self._get_cached_capabilities()
+            except LockHasNoPinType:
+                # A provider that explains the missing PIN type itself.
+                # Nothing was cached, so a later revalidation re-probes.
+                self.pin_unsupported = True
+                raise
             self.pin_unsupported = CredentialType.PIN not in caps.credential_types
             if self.pin_unsupported:
                 # A degenerate-but-successful probe was just cached;
                 # invalidate it so the reconnect-path revalidation
                 # re-probes instead of serving the failed read forever.
                 self._capabilities_cache = None
-                raise LockCodeManagerProviderError(
+                raise LockHasNoPinType(
                     f"{self.lock.entity_id}: lock does not advertise PIN credential support"
                 )
         await self.async_setup(config_entry)

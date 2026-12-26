@@ -48,6 +48,17 @@ class LockCannotHoldPins(LockCodeManagerProviderError):
     """
 
 
+class LockHasNoPinType(LockCannotHoldPins):
+    """
+    Raised when the lock lists no PIN credential type at all.
+
+    Narrower than its parent, which also covers a PIN type with zero slots.
+    The difference matters after setup fails: a lock with no PIN type holds
+    no codes Lock Code Manager could clear, while one whose slot count is
+    unknown may, and a release has to wait for it.
+    """
+
+
 class CodeRejectedError(LockCodeManagerProviderError):
     """Raised when the lock will not accept a PIN on a slot."""
 

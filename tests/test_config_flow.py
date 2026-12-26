@@ -2485,6 +2485,25 @@ async def test_options_flow_refuses_a_lock_holding_codes_in_the_entrys_slots(
     _assert_options_error_renders(result)
 
 
+async def test_options_flow_says_an_added_lock_cannot_hold_pins(
+    hass: HomeAssistant, mock_lock_config_entry
+) -> None:
+    """
+    A lock being added with no usable PIN slots is refused, with its reason.
+
+    Lock 1 gives the same answer and is not named: it is already the
+    entry's, its setup failure is a repair, and refusing for it would block
+    every edit to the entry.
+    """
+    with _capacity_probe(side_effect=LockCannotHoldPins("lock.x: re-interview it")):
+        result = await _async_add_lock_2(hass)
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "lock_cannot_hold_pins"}
+    assert result["description_placeholders"]["error_lock"] == LOCK_2_ENTITY_ID
+    _assert_options_error_renders(result)
+
+
 async def test_options_flow_adds_a_lock_whose_slots_are_free(
     hass: HomeAssistant, mock_lock_config_entry
 ) -> None:

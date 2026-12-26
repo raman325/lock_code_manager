@@ -87,7 +87,10 @@ from custom_components.lock_code_manager.model.config import (
 )
 from custom_components.lock_code_manager.model.credentials import CredentialType
 from custom_components.lock_code_manager.model.events import CredentialOperation
-from custom_components.lock_code_manager.model.exceptions import LockDisconnected
+from custom_components.lock_code_manager.model.exceptions import (
+    LockCannotHoldPins,
+    LockDisconnected,
+)
 from custom_components.lock_code_manager.model.pin_generator import is_unsafe_pin
 from custom_components.lock_code_manager.model.pin_masking import mask_pin
 from custom_components.lock_code_manager.model.queries import get_entry_config
@@ -104,6 +107,7 @@ from .common import (
     OVERLONG_PIN,
     TURNED_OFF_USERS_PIN,
     UNNUMBERED_USERS_PIN,
+    MockLCMLock,
     async_advance_clock,
     async_advance_sync_ticks,
     async_set_slot_pin,
@@ -408,6 +412,40 @@ async def test_add_user_service(
     assert config.assignment.slot("test1") == 1
     assert config.assignment.slot("test2") == 2
     assert config.assignment.slot("Newcomer") not in (1, 2)
+
+
+async def test_add_user_service_is_not_blocked_by_its_own_lock_without_pins(
+    hass: HomeAssistant,
+    mock_lock_config_entry,
+    lock_code_manager_config_entry,
+) -> None:
+    """
+    A lock already in the entry that cannot hold PINs does not block adding users.
+
+    Its setup failure is already a repair. Refusing here would stop users
+    being added for the entry's other locks too (#1937 review).
+    """
+    entry = lock_code_manager_config_entry
+    with patch.object(
+        MockLCMLock,
+        "async_get_capabilities",
+        new_callable=AsyncMock,
+        side_effect=LockCannotHoldPins("no PIN slots"),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_ADD_USER,
+            {
+                "config_entry_id": entry.entry_id,
+                CONF_NAME: "Newcomer",
+                CONF_PIN: "9876",
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    config = get_entry_config(hass.config_entries.async_get_entry(entry.entry_id))
+    assert "Newcomer" in config.users
 
 
 async def test_add_user_service_reads_the_locks_for_its_own_entry(
